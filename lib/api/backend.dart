@@ -28,10 +28,7 @@ class Backend {
 
   // ───────────── Auth ─────────────
 
-  /// Jeton prouvant que le numéro a reçu le SMS. Simulé tant que Firebase n'est pas branché.
-  // shortcut: le jeton Firebase est remplacé par `fake-phone:<numéro>`, accepté par le serveur local seulement.
-  Future<String> firebaseIdToken(String phone, String smsCode) async => 'fake-phone:$phone';
-
+  /// Échange le jeton Firebase (`PhoneAuth`) contre le jeton de vérification du serveur.
   /// [purpose] : REGISTER, RESET_PASSWORD, CHANGE_PHONE.
   Future<PhoneVerification> verifyPhone(String idToken, String purpose) async =>
       PhoneVerification.fromJson(await client.post('auth/phone/verify', body: {'idToken': idToken, 'purpose': purpose}, auth: false) as Json);

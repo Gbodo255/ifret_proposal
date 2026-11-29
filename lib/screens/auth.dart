@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../api/errors.dart';
+import '../api/phone_auth.dart';
 import '../data/store.dart';
 import '../routes.dart';
 import '../theme/tokens.dart';
@@ -134,7 +136,11 @@ class _TelephoneScreenState extends State<TelephoneScreen> {
               setState(() => _tried = true);
               return phoneError(_phone) == null;
             },
-            action: () => context.go(R.code, args: (widget.role, _phone)),
+            action: () async {
+              // Avec le serveur, le SMS part avant d'ouvrir l'écran du code.
+              if (context.store.live) await context.store.sendPhoneCode(_phone);
+              if (context.mounted) context.go(R.code, args: (widget.role, _phone));
+            },
           ),
         ],
         children: [
@@ -168,10 +174,51 @@ class _CodeScreenState extends State<CodeScreen> {
   int _left = _wait;
   Timer? _timer;
 
+  /// Android peut reconnaître le SMS tout seul : on continue alors sans saisie.
+  PhoneAuth? _phoneAuth;
+  bool _autoStarted = false;
+
   @override
   void initState() {
     super.initState();
     _countdown();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final store = context.store;
+    if (_phoneAuth != null || !store.live) return;
+    final auth = _phoneAuth = store.phoneAuth;
+    auth.autoVerified.addListener(_onAutoVerified);
+    // Validé avant l'ouverture de l'écran (numéro reconnu sans SMS).
+    if (auth.autoVerified.value) WidgetsBinding.instance.addPostFrameCallback((_) => _onAutoVerified());
+  }
+
+  Future<void> _onAutoVerified() async {
+    if (_autoStarted || !mounted || _phoneAuth?.autoVerified.value != true) return;
+    _autoStarted = true;
+    try {
+      await _verify();
+    } on ApiException catch (e) {
+      _autoStarted = false;
+      if (mounted) toast(context, e.userMessage);
+    }
+  }
+
+  Future<void> _resend() async {
+    final store = context.store;
+    if (store.live) {
+      try {
+        await store.sendPhoneCode(widget.phone, resend: true);
+      } on ApiException catch (e) {
+        if (mounted) toast(context, e.userMessage);
+        return;
+      }
+    }
+    if (!mounted) return;
+    _countdown();
+    toast(context, 'Nouveau code envoyé au +229 ${formatPhone(widget.phone)}');
   }
 
   void _countdown() {
@@ -186,6 +233,7 @@ class _CodeScreenState extends State<CodeScreen> {
   @override
   void dispose() {
     _timer?.cancel();
+    _phoneAuth?.autoVerified.removeListener(_onAutoVerified);
     super.dispose();
   }
 
@@ -215,7 +263,7 @@ class _CodeScreenState extends State<CodeScreen> {
       padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
       gap: 16,
       foot: [
-        // shortcut: tant que Firebase Phone Auth n'est pas configuré, tout code de 6 chiffres est accepté.
+        // Le code est vérifié par Firebase ; avec FAKE_PHONE_AUTH=true, tout code de 6 chiffres passe.
         AsyncCta(
           'Vérifier',
           validate: () {
@@ -251,10 +299,7 @@ class _CodeScreenState extends State<CodeScreen> {
             alignment: Alignment.centerLeft,
             child: TextLink(
               'Renvoyer le code',
-              onTap: () {
-                _countdown();
-                toast(context, 'Nouveau code envoyé au +229 ${formatPhone(widget.phone)}');
-              },
+              onTap: _resend,
             ),
           ),
       ],
@@ -442,7 +487,10 @@ class _OubliScreenState extends State<OubliScreen> {
               setState(() => _tried = true);
               return phoneError(_phone) == null;
             },
-            action: () => context.go(R.oubliCode, args: _phone),
+            action: () async {
+              if (context.store.live) await context.store.sendPhoneCode(_phone);
+              if (context.mounted) context.go(R.oubliCode, args: _phone);
+            },
           ),
         ],
         children: [

@@ -42,9 +42,15 @@ extension AppStoreApi on AppStore {
     }
   }
 
-  /// Vérifie le code SMS. [purpose] : REGISTER ou RESET_PASSWORD.
-  Future<PhoneVerification> verifyPhone(String digits, String code, String purpose) async =>
-      _api.verifyPhone(await _api.firebaseIdToken(intlPhone(digits), code), purpose);
+  /// Envoie le code SMS au numéro. [resend] : nouveau code au même numéro.
+  Future<void> sendPhoneCode(String digits, {bool resend = false}) => phoneAuth.sendCode(intlPhone(digits), resend: resend);
+
+  /// Vérifie le code SMS auprès de Firebase, puis le numéro auprès du serveur.
+  /// [purpose] : REGISTER ou RESET_PASSWORD.
+  Future<PhoneVerification> verifyPhone(String digits, String code, String purpose) async {
+    final phone = intlPhone(digits);
+    return _api.verifyPhone(await phoneAuth.confirm(phone, code), purpose);
+  }
 
   Future<String> register({
     required Role as,

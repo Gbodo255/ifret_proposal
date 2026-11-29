@@ -18,7 +18,8 @@ abstract final class ApiConfig {
   /// Exemple : `--dart-define=UPLOAD_HOST=10.0.2.2:9000`.
   static const uploadHost = String.fromEnvironment('UPLOAD_HOST');
 
-  /// Code SMS simulé tant que Firebase Phone Auth n'est pas configuré : le serveur local
-  /// accepte les jetons `fake-phone:<numéro>`.
-  static const fakePhoneAuth = bool.fromEnvironment('FAKE_PHONE_AUTH', defaultValue: true);
+  /// Code SMS simulé, pour un serveur local sans compte de service Firebase : le serveur
+  /// accepte alors les jetons `fake-phone:<numéro>` et tout code à 6 chiffres passe.
+  /// Par défaut, le code est envoyé et vérifié par Firebase Phone Auth.
+  static const fakePhoneAuth = bool.fromEnvironment('FAKE_PHONE_AUTH');
 }

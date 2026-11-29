@@ -4,6 +4,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'api/backend.dart';
 import 'api/config.dart';
+import 'api/phone_auth.dart';
 import 'data/store.dart';
 import 'routes.dart';
 import 'screens/auth.dart';
@@ -23,17 +24,20 @@ import 'theme/tokens.dart';
 import 'widgets/extras.dart';
 
 class IfretApp extends StatefulWidget {
-  const IfretApp({super.key, this.backend});
+  const IfretApp({super.key, this.backend, this.phoneAuth});
 
   /// Serveur à utiliser ; par défaut celui de `DATA_SOURCE=api`, sinon la démonstration.
   final Backend? backend;
+
+  /// Vérification du numéro ; par défaut Firebase (voir [PhoneAuth.fromConfig]).
+  final PhoneAuth? phoneAuth;
 
   @override
   State<IfretApp> createState() => _IfretAppState();
 }
 
 class _IfretAppState extends State<IfretApp> {
-  late final _store = AppStore(api: widget.backend ?? (ApiConfig.enabled ? Backend.fromConfig() : null));
+  late final _store = AppStore(api: widget.backend ?? (ApiConfig.enabled ? Backend.fromConfig() : null), phoneAuth: widget.phoneAuth);
   final _net = NetMonitor();
   final _navigator = GlobalKey<NavigatorState>();
 

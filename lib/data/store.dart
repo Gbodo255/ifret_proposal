@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart' show XFile;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../api/backend.dart';
+import '../api/phone_auth.dart';
 import '../routes.dart';
 import 'models.dart';
 
@@ -29,7 +30,7 @@ String _hhmm([DateTime? d]) {
 /// des demandes et le dossier transporteur viennent du serveur (voir `store_api.dart`) ;
 /// courses, missions, paiements et messagerie restent simulés en attendant leurs lots.
 class AppStore extends ChangeNotifier {
-  AppStore({this.api}) {
+  AppStore({this.api, PhoneAuth? phoneAuth}) : _phoneAuth = phoneAuth {
     api?.client.onSessionExpired = () {
       _clearAccount();
       onSignedOut?.call();
@@ -39,6 +40,11 @@ class AppStore extends ChangeNotifier {
 
   final Backend? api;
   bool get live => api != null;
+
+  PhoneAuth? _phoneAuth;
+
+  /// Envoi et vérification du code SMS : Firebase, ou simulé (`FAKE_PHONE_AUTH`, tests).
+  PhoneAuth get phoneAuth => _phoneAuth ??= PhoneAuth.fromConfig();
 
   /// Appelé quand la session expire : l'app revient à l'accueil.
   VoidCallback? onSignedOut;

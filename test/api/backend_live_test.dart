@@ -7,6 +7,7 @@ import 'dart:math';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ifret/api/backend.dart';
 import 'package:ifret/api/config.dart';
+import 'package:ifret/api/phone_auth.dart';
 
 const _live = bool.fromEnvironment('API_LIVE');
 
@@ -25,7 +26,7 @@ final _jpeg = <int>[
 ];
 
 Future<MeDto> _register(Backend api, String phone, {required bool carrier}) async {
-  final verification = await api.verifyPhone(await api.firebaseIdToken(phone, '000000'), 'REGISTER');
+  final verification = await api.verifyPhone(await FakePhoneAuth().confirm(phone, '000000'), 'REGISTER');
   expect(verification.accountExists, isFalse);
   return api.register(phoneVerificationToken: verification.token, carrier: carrier, firstName: 'Test', lastName: 'Mobile', password: 'motdepasse1');
 }
@@ -62,7 +63,7 @@ void main() {
     final account = await api.addMoneyAccount('PAYMENT', 'MTN', phone, isDefault: true);
     expect((await api.moneyAccounts('PAYMENT')).single.id, account.id);
 
-    final reset = await api.verifyPhone(await api.firebaseIdToken(phone, '000000'), 'RESET_PASSWORD');
+    final reset = await api.verifyPhone(await FakePhoneAuth().confirm(phone, '000000'), 'RESET_PASSWORD');
     expect(reset.accountExists, isTrue);
     await api.resetPassword(reset.token, 'nouveau-mot1');
     await api.login(phone, 'nouveau-mot1');
