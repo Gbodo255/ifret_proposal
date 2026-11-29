@@ -15,6 +15,10 @@ abstract final class R {
   static const code = '/inscription-code';
   static const identite = '/inscription-profil';
   static const conditions = '/conditions';
+  static const connexion = '/connexion';
+  static const oubli = '/mot-de-passe-oublie';
+  static const oubliCode = '/mot-de-passe-code';
+  static const nouveauMdp = '/mot-de-passe-nouveau';
 
   // Compte, communs aux deux rôles.
   static const infos = '/mon-compte';

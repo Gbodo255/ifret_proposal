@@ -104,6 +104,9 @@ class Backend {
     }) as Json);
   }
 
+  /// Supprime le compte. Refusé (ACCOUNT_DELETION_BLOCKED) tant qu'une course ou un solde est en cours.
+  Future<void> deleteMe(String password) => client.delete('me', body: {'password': password});
+
   Future<void> changePassword(String current, String next) => client.put('me/password', body: {'currentPassword': current, 'newPassword': next});
 
   /// [purpose] : PAYMENT (chargeur) ou PAYOUT (transporteur).

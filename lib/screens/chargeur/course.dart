@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../api/backend.dart' show ApiException;
 import '../../data/store.dart';
 import '../../routes.dart';
 import '../../services/device.dart';
@@ -428,27 +429,9 @@ class _AdresseScreenState extends State<AdresseScreen> {
   late bool _default = widget.address?.isDefault ?? false;
   bool _tried = false;
 
-  void _save() {
-    final store = context.store;
-    store.update(() {
-      // Une seule adresse par défaut pour chaque usage.
-      if (_default) {
-        for (final a in store.addresses.where((a) => a.kind == _kind)) {
-          a.isDefault = false;
-        }
-      }
-      final a = widget.address;
-      if (a == null) {
-        store.addresses.add(SavedAddress(_label.trim(), _place!, _kind, contact: _contact.trim(), isDefault: _default));
-      } else {
-        a
-          ..label = _label.trim()
-          ..place = _place!
-          ..kind = _kind
-          ..contact = _contact.trim()
-          ..isDefault = _default;
-      }
-    });
+  Future<void> _save() async {
+    await context.store.saveAddress(widget.address, label: _label.trim(), place: _place!, kind: _kind, contact: _contact.trim(), isDefault: _default);
+    if (!mounted) return;
     toast(context, 'Adresse enregistrée');
     Navigator.pop(context);
   }
@@ -457,8 +440,13 @@ class _AdresseScreenState extends State<AdresseScreen> {
     final store = context.store;
     final ok = await confirm(context, title: 'Supprimer cette adresse ?', text: '« ${widget.address!.label} » ne sera plus proposée dans tes demandes.', action: 'Supprimer', danger: true);
     if (!ok || !mounted) return;
-    store.update(() => store.addresses.remove(widget.address));
-    Navigator.pop(context);
+    try {
+      await store.deleteAddress(widget.address!);
+    } on ApiException catch (e) {
+      if (mounted) toast(context, e.userMessage);
+      return;
+    }
+    if (mounted) Navigator.pop(context);
   }
 
   @override

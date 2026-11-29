@@ -1,12 +1,17 @@
 import 'dart:async';
 
+import 'package:flutter/material.dart' show DateUtils;
 import 'package:flutter/widgets.dart';
+import 'package:image_picker/image_picker.dart' show XFile;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../api/backend.dart';
 import '../routes.dart';
 import 'models.dart';
 
 export 'models.dart';
+
+part 'store_api.dart';
 
 /// Délai d'une action qui passerait par le serveur (paiement, envoi) : assez long
 /// pour montrer l'état de chargement, assez court pour ne pas faire attendre.
@@ -17,11 +22,27 @@ String _hhmm([DateTime? d]) {
   return '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 }
 
-/// État de l'application et données de démonstration.
+/// État de l'application.
 ///
-/// Le front n'a pas encore de serveur : tout vit en mémoire, le temps de la session.
-/// Chaque méthode ci-dessous correspond à un appel d'API à brancher plus tard.
+/// Sans [api] (mode démonstration), tout vit en mémoire le temps de la session.
+/// Avec [api], le compte, les adresses, les comptes Mobile Money, les notifications, le prix
+/// des demandes et le dossier transporteur viennent du serveur (voir `store_api.dart`) ;
+/// courses, missions, paiements et messagerie restent simulés en attendant leurs lots.
 class AppStore extends ChangeNotifier {
+  AppStore({this.api}) {
+    api?.client.onSessionExpired = () {
+      _clearAccount();
+      onSignedOut?.call();
+    };
+    if (api != null) _clearAccount();
+  }
+
+  final Backend? api;
+  bool get live => api != null;
+
+  /// Appelé quand la session expire : l'app revient à l'accueil.
+  VoidCallback? onSignedOut;
+
   Role role = Role.chargeur;
 
   /// Position de l'appareil, connue une fois la localisation autorisée.
@@ -44,7 +65,8 @@ class AppStore extends ChangeNotifier {
     Role.transporteur: [MoneyAccount('mtn', '0196442018', isDefault: true)],
   };
   List<MoneyAccount> accountsOf(Role r) => _accounts[r]!;
-  MoneyAccount accountOf(Role r) => accountsOf(r).firstWhere((a) => a.isDefault, orElse: () => accountsOf(r).first);
+  /// Compte par défaut. Sans compte enregistré : le numéro du profil chez MTN, proposé par défaut.
+  MoneyAccount accountOf(Role r) => accountsOf(r).where((a) => a.isDefault).firstOrNull ?? accountsOf(r).firstOrNull ?? MoneyAccount('mtn', profileOf(r).phone);
   MoneyAccount get account => accountOf(Role.chargeur);
 
   final settings = {'push': true, 'sms': true, 'promo': false, 'bio': true, 'son': true, 'retour': false};
@@ -122,8 +144,34 @@ class AppStore extends ChangeNotifier {
   final loadingPhotos = ['demo', 'demo'];
   final deliveryPhotos = <String>[];
 
-  /// Pièces du dossier déjà fournies (indices dans la liste des documents).
-  final documents = {0, 1, 2};
+  // ───────────── Serveur ─────────────
+
+  /// Preuve que le numéro a reçu le SMS, entre le code et la création du compte (ou du mot de passe).
+  String? phoneToken;
+
+  /// Écran où reprendre une session enregistrée, trouvé au lancement.
+  String? resumeRoute;
+
+  List<VehicleCategoryDto> vehicleCategories = const [];
+  List<GoodsCategoryDto> goodsCategories = const [];
+
+  /// Dossier transporteur : DRAFT, PENDING_VERIFICATION, CHANGES_REQUESTED, ACTIVE, REJECTED, SUSPENDED.
+  /// Nul en démonstration, où seul [dossierValidated] compte.
+  String? carrierStatus;
+
+  /// Motif donné par ILT quand le dossier est refusé ou à compléter.
+  String? verificationReason;
+  int verificationHours = 24;
+  String? vehicleId;
+
+  /// Pièces refusées par ILT : type → motif.
+  final rejectedDocuments = <String, String>{};
+
+  /// Photos du véhicule déjà envoyées au serveur.
+  final _sentPhotos = <String>{};
+
+  /// Pièces du dossier déjà fournies (types du serveur : ID_CARD, DRIVING_LICENSE…).
+  final documents = {'ID_CARD', 'DRIVING_LICENSE', 'VEHICLE_REGISTRATION'};
   bool dossierValidated = false;
   int? shipperRating;
 

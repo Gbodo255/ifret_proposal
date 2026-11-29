@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../api/backend.dart' show ApiException;
 import '../../data/store.dart';
 import '../../routes.dart';
 import '../../theme/tokens.dart';
@@ -401,11 +402,16 @@ class _DetailsScreenState extends State<DetailsScreen> {
       steps: const StepHeader(4, 5, 'Date et destinataire'),
       padding: const EdgeInsets.all(16),
       foot: [
-        Cta(
+        AsyncCta(
           'Voir le prix',
-          onTap: () {
+          validate: () {
             setState(() => _tried = true);
-            if (nameError == null && numberError == null) context.go(R.cRecap);
+            return nameError == null && numberError == null;
+          },
+          // Avec le serveur, c'est lui qui chiffre la demande.
+          action: () async {
+            await context.store.priceDraft();
+            if (context.mounted) context.go(R.cRecap);
           },
         ),
       ],
@@ -458,9 +464,52 @@ class _DetailsScreenState extends State<DetailsScreen> {
 class RecapScreen extends StatelessWidget {
   const RecapScreen({super.key});
 
+  /// Code promo : la demande est rechiffrée avec lui ; refusé, le prix reste celui d'avant.
+  Future<void> _promo(BuildContext context) async {
+    final store = context.store;
+    var code = store.draft.promoCode;
+    final entered = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheet) => Padding(
+        padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.viewInsetsOf(sheet).bottom),
+        child: SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 14,
+            children: [
+              const Text('Code promo', style: Ts.h2),
+              IfTextField(
+                label: 'Ton code',
+                initialValue: code,
+                placeholder: 'BIENVENUE',
+                icon: LucideIcons.ticket,
+                inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9_-]')), LengthLimitingTextInputFormatter(32)],
+                onChanged: (v) => code = v.toUpperCase(),
+              ),
+              Cta('Appliquer', onTap: () => Navigator.pop(sheet, code.trim())),
+              if (store.draft.promoCode.isNotEmpty) LinkBtn('Retirer le code', onTap: () => Navigator.pop(sheet, '')),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (entered == null || !context.mounted) return;
+    final previous = store.draft.quote;
+    try {
+      await store.priceDraft(promoCode: entered);
+      if (context.mounted && entered.isNotEmpty) toast(context, 'Code $entered appliqué');
+    } on ApiException catch (e) {
+      store.update(() => store.draft.quote = previous);
+      if (context.mounted) toast(context, e.userMessage);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final d = context.store.draft;
+    final store = context.store;
+    final d = store.draft;
     final l10n = MaterialLocalizations.of(context);
     final when = d.scheduled == null ? 'maintenant' : '${l10n.formatMediumDate(d.scheduled!)}, ${l10n.formatTimeOfDay(TimeOfDay.fromDateTime(d.scheduled!), alwaysUse24HourFormat: true)}';
     return Screen(
@@ -521,6 +570,20 @@ class RecapScreen extends StatelessWidget {
                   ],
                 ),
               ),
+              if (store.live)
+                Row(
+                  spacing: 8,
+                  children: [
+                    const Icon(LucideIcons.ticket, size: 16),
+                    Expanded(
+                      child: Text(
+                        d.promoCode.isEmpty ? 'Un code promo ?' : 'Code ${d.promoCode}${d.discount > 0 ? ' · − ${money(d.discount)}' : ''}',
+                        style: Ts.small.copyWith(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    TextLink(d.promoCode.isEmpty ? 'Ajouter' : 'Modifier', onTap: () => _promo(context)),
+                  ],
+                ),
               const Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 spacing: 8,

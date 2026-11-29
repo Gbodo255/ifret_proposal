@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'api/backend.dart';
+import 'api/config.dart';
 import 'data/store.dart';
 import 'routes.dart';
 import 'screens/auth.dart';
@@ -21,20 +23,26 @@ import 'theme/tokens.dart';
 import 'widgets/extras.dart';
 
 class IfretApp extends StatefulWidget {
-  const IfretApp({super.key});
+  const IfretApp({super.key, this.backend});
+
+  /// Serveur à utiliser ; par défaut celui de `DATA_SOURCE=api`, sinon la démonstration.
+  final Backend? backend;
 
   @override
   State<IfretApp> createState() => _IfretAppState();
 }
 
 class _IfretAppState extends State<IfretApp> {
-  final _store = AppStore();
+  late final _store = AppStore(api: widget.backend ?? (ApiConfig.enabled ? Backend.fromConfig() : null));
   final _net = NetMonitor();
+  final _navigator = GlobalKey<NavigatorState>();
 
   @override
   void initState() {
     super.initState();
     _net.start();
+    // Session expirée ou révoquée : retour au choix du compte.
+    _store.onSignedOut = () => _navigator.currentState?.pushNamedAndRemoveUntil(R.compte, (_) => false);
   }
 
   @override
@@ -47,6 +55,7 @@ class _IfretAppState extends State<IfretApp> {
   Widget build(BuildContext context) => StoreScope(
         store: _store,
         child: MaterialApp(
+          navigatorKey: _navigator,
           title: 'i-fret',
           debugShowCheckedModeBanner: false,
           theme: ifretTheme(),
@@ -75,6 +84,10 @@ class _IfretAppState extends State<IfretApp> {
               return IdentiteScreen(role: role, phone: phone);
             },
             R.conditions: (_) => const ConditionsScreen(),
+            R.connexion: (context) => ConnexionScreen(phone: context.arg<String>() ?? ''),
+            R.oubli: (context) => OubliScreen(phone: context.arg<String>() ?? ''),
+            R.oubliCode: (context) => CodeScreen(role: Role.chargeur, phone: context.arg<String>() ?? '', reset: true),
+            R.nouveauMdp: (context) => NouveauMdpScreen(phone: context.arg<String>() ?? ''),
 
             R.infos: (context) => InfosScreen(context.arg<Role>() ?? context.store.role),
             R.comptes: (context) => ComptesScreen(context.arg<Role>() ?? context.store.role),

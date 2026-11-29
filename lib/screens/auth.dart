@@ -41,7 +41,15 @@ class CompteScreen extends StatelessWidget {
       top: const Padding(padding: EdgeInsets.fromLTRB(20, 20, 20, 0), child: Align(alignment: Alignment.centerLeft, child: Logo(height: 32))),
       padding: const EdgeInsets.fromLTRB(16, 28, 16, 16),
       gap: 12,
-      foot: const [Lab('i-fret, un service ILT', align: TextAlign.center)],
+      foot: [
+        Wrap(
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 6,
+          children: [const Sub('Déjà un compte ?'), TextLink('Me connecter', onTap: () => context.go(R.connexion))],
+        ),
+        const Lab('i-fret, un service ILT', align: TextAlign.center),
+      ],
       children: [
         const Padding(padding: EdgeInsets.only(bottom: 12), child: Heading('Bienvenue sur i-fret', sub: 'Choisis ton compte pour commencer.')),
         AppCard(
@@ -142,9 +150,12 @@ class _TelephoneScreenState extends State<TelephoneScreen> {
 
 /// Étape 2 : code reçu par SMS.
 class CodeScreen extends StatefulWidget {
-  const CodeScreen({super.key, required this.role, required this.phone});
+  const CodeScreen({super.key, required this.role, required this.phone, this.reset = false});
   final Role role;
   final String phone;
+
+  /// Mot de passe oublié : le code prouve que le numéro est bien à toi.
+  final bool reset;
 
   @override
   State<CodeScreen> createState() => _CodeScreenState();
@@ -178,24 +189,40 @@ class _CodeScreenState extends State<CodeScreen> {
     super.dispose();
   }
 
+  /// Avec le serveur : le numéro est vérifié, et un compte existant est orienté vers la connexion.
+  Future<void> _verify() async {
+    final store = context.store;
+    final next = widget.reset ? () => context.go(R.nouveauMdp, args: widget.phone) : () => context.go(R.identite, args: (widget.role, widget.phone));
+    if (!store.live) return next();
+    final verification = await store.verifyPhone(widget.phone, _code, widget.reset ? 'RESET_PASSWORD' : 'REGISTER');
+    if (!mounted) return;
+    store.phoneToken = verification.token;
+    if (widget.reset && !verification.accountExists) return toast(context, 'Aucun compte avec ce numéro. Crée ton compte depuis l’accueil.');
+    if (!widget.reset && verification.accountExists) {
+      toast(context, 'Ce numéro a déjà un compte. Connecte-toi.');
+      return context.go(R.connexion, args: widget.phone);
+    }
+    next();
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.c;
     final incomplete = _tried && _code.length < 6;
     return Screen(
-      top: const TopBar('Inscription'),
-      steps: StepHeader(2, _steps(widget.role), 'Vérification'),
+      top: TopBar(widget.reset ? 'Mot de passe oublié' : 'Inscription'),
+      steps: widget.reset ? null : StepHeader(2, _steps(widget.role), 'Vérification'),
       padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
       gap: 16,
       foot: [
-        // shortcut: sans serveur, tout code de 6 chiffres est accepté, à remplacer par la vérification du SMS.
+        // shortcut: tant que Firebase Phone Auth n'est pas configuré, tout code de 6 chiffres est accepté.
         AsyncCta(
           'Vérifier',
           validate: () {
             setState(() => _tried = true);
             return _code.length == 6;
           },
-          action: () => context.go(R.identite, args: (widget.role, widget.phone)),
+          action: _verify,
         ),
         LinkBtn('Changer de numéro', onTap: () => Navigator.maybePop(context)),
       ],
@@ -246,14 +273,29 @@ class IdentiteScreen extends StatefulWidget {
 }
 
 class _IdentiteScreenState extends State<IdentiteScreen> {
-  String _first = '', _last = '', _email = '', _company = '';
+  String _first = '', _last = '', _email = '', _company = '', _password = '', _confirm = '';
   bool _tried = false;
 
   String? get _firstError => requiredError(_first, 'Indique ton prénom.');
   String? get _lastError => requiredError(_last, 'Indique ton nom.');
+  String? get _confirmError => _confirm != _password ? 'Les deux mots de passe ne sont pas identiques.' : null;
 
-  void _save() {
+  Future<void> _save() async {
     final store = context.store;
+    if (store.live) {
+      final route = await store.register(
+        as: widget.role,
+        phoneToken: store.phoneToken ?? '',
+        firstName: _first,
+        lastName: _last,
+        email: _email,
+        company: _company,
+        password: _password,
+      );
+      store.phoneToken = null;
+      if (mounted) context.reset(route);
+      return;
+    }
     store.update(() {
       store.role = widget.role;
       store.profileOf(widget.role)
@@ -280,7 +322,7 @@ class _IdentiteScreenState extends State<IdentiteScreen> {
           shipper ? 'Créer mon compte' : 'Continuer',
           validate: () {
             setState(() => _tried = true);
-            return _firstError == null && _lastError == null && emailError(_email) == null;
+            return _firstError == null && _lastError == null && emailError(_email) == null && passwordError(_password) == null && _confirmError == null;
           },
           action: _save,
         ),
@@ -300,9 +342,181 @@ class _IdentiteScreenState extends State<IdentiteScreen> {
           error: shown(emailError(_email)),
           onChanged: (v) => setState(() => _email = v),
         ),
+        IfTextField(
+          label: 'Mot de passe',
+          icon: LucideIcons.lock,
+          password: true,
+          autofillHints: const [AutofillHints.newPassword],
+          hint: 'Au moins 8 caractères. Il te servira à te reconnecter.',
+          error: shown(passwordError(_password)),
+          onChanged: (v) => setState(() => _password = v),
+        ),
+        IfTextField(
+          label: 'Confirme le mot de passe',
+          icon: LucideIcons.lock,
+          password: true,
+          autofillHints: const [AutofillHints.newPassword],
+          error: shown(_confirmError),
+          onChanged: (v) => setState(() => _confirm = v),
+        ),
       ],
     );
   }
+}
+
+/// Connexion d'un compte existant : numéro et mot de passe.
+class ConnexionScreen extends StatefulWidget {
+  const ConnexionScreen({super.key, this.phone = ''});
+  final String phone;
+
+  @override
+  State<ConnexionScreen> createState() => _ConnexionScreenState();
+}
+
+class _ConnexionScreenState extends State<ConnexionScreen> {
+  late String _phone = widget.phone;
+  String _password = '';
+  bool _tried = false;
+
+  Future<void> _login() async {
+    final store = context.store;
+    // Sans serveur, la démonstration ouvre le compte chargeur.
+    if (!store.live) return context.home(Role.chargeur);
+    final route = await store.login(_phone, _password);
+    if (mounted) context.reset(route);
+  }
+
+  @override
+  Widget build(BuildContext context) => Screen(
+        top: const TopBar('Connexion'),
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
+        gap: 16,
+        foot: [
+          AsyncCta(
+            'Me connecter',
+            validate: () {
+              setState(() => _tried = true);
+              return phoneError(_phone) == null && _password.isNotEmpty;
+            },
+            action: _login,
+          ),
+          LinkBtn('Mot de passe oublié ?', onTap: () => context.go(R.oubli, args: _phone)),
+        ],
+        children: [
+          const Heading('Content de te revoir', sub: 'Connecte-toi avec ton numéro et ton mot de passe.'),
+          PhoneField(initialValue: _phone, error: _tried ? phoneError(_phone) : null, onChanged: (v) => setState(() => _phone = v)),
+          IfTextField(
+            label: 'Mot de passe',
+            icon: LucideIcons.lock,
+            password: true,
+            autofillHints: const [AutofillHints.password],
+            error: _tried && _password.isEmpty ? 'Saisis ton mot de passe.' : null,
+            onChanged: (v) => setState(() => _password = v),
+          ),
+        ],
+      );
+}
+
+/// Mot de passe oublié, étape 1 : le numéro du compte, qui reçoit un code par SMS.
+class OubliScreen extends StatefulWidget {
+  const OubliScreen({super.key, this.phone = ''});
+  final String phone;
+
+  @override
+  State<OubliScreen> createState() => _OubliScreenState();
+}
+
+class _OubliScreenState extends State<OubliScreen> {
+  late String _phone = widget.phone;
+  bool _tried = false;
+
+  @override
+  Widget build(BuildContext context) => Screen(
+        top: const TopBar('Mot de passe oublié'),
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
+        gap: 16,
+        foot: [
+          AsyncCta(
+            'Recevoir le code',
+            validate: () {
+              setState(() => _tried = true);
+              return phoneError(_phone) == null;
+            },
+            action: () => context.go(R.oubliCode, args: _phone),
+          ),
+        ],
+        children: [
+          const Heading('Ton numéro de téléphone', sub: 'On t’envoie un code par SMS pour choisir un nouveau mot de passe.'),
+          PhoneField(initialValue: _phone, error: _tried ? phoneError(_phone) : null, onChanged: (v) => setState(() => _phone = v)),
+        ],
+      );
+}
+
+/// Mot de passe oublié, étape 3 : le nouveau mot de passe, puis connexion.
+class NouveauMdpScreen extends StatefulWidget {
+  const NouveauMdpScreen({super.key, required this.phone});
+  final String phone;
+
+  @override
+  State<NouveauMdpScreen> createState() => _NouveauMdpScreenState();
+}
+
+class _NouveauMdpScreenState extends State<NouveauMdpScreen> {
+  String _password = '', _confirm = '';
+  bool _tried = false;
+
+  String? get _confirmError => _confirm != _password ? 'Les deux mots de passe ne sont pas identiques.' : null;
+
+  Future<void> _save() async {
+    final store = context.store;
+    if (!store.live) {
+      toast(context, 'Mot de passe modifié');
+      return context.reset(R.connexion, args: widget.phone);
+    }
+    await store.resetPassword(store.phoneToken ?? '', _password);
+    store.phoneToken = null;
+    final route = await store.login(widget.phone, _password);
+    if (!mounted) return;
+    toast(context, 'Mot de passe modifié');
+    context.reset(route);
+  }
+
+  @override
+  Widget build(BuildContext context) => Screen(
+        top: const TopBar('Mot de passe oublié'),
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
+        gap: 16,
+        foot: [
+          AsyncCta(
+            'Enregistrer et me connecter',
+            validate: () {
+              setState(() => _tried = true);
+              return passwordError(_password) == null && _confirmError == null;
+            },
+            action: _save,
+          ),
+        ],
+        children: [
+          const Heading('Choisis un nouveau mot de passe', sub: 'Tes autres appareils seront déconnectés.'),
+          IfTextField(
+            label: 'Nouveau mot de passe',
+            icon: LucideIcons.lock,
+            password: true,
+            autofillHints: const [AutofillHints.newPassword],
+            hint: 'Au moins 8 caractères.',
+            error: _tried ? passwordError(_password) : null,
+            onChanged: (v) => setState(() => _password = v),
+          ),
+          IfTextField(
+            label: 'Confirme le mot de passe',
+            icon: LucideIcons.lock,
+            password: true,
+            autofillHints: const [AutofillHints.newPassword],
+            error: _tried ? _confirmError : null,
+            onChanged: (v) => setState(() => _confirm = v),
+          ),
+        ],
+      );
 }
 
 /// Conditions d'utilisation et confidentialité.

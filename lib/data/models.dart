@@ -2,16 +2,22 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 
+import '../api/dto.dart' show QuoteDto;
+
 enum Role { chargeur, transporteur }
 
 /// Les quatre catégories de véhicules illustrées dans la maquette.
 enum Vehicle {
-  tricycle('Tricycle', 'Tricycle', 'Petits colis, courtes distances', 'assets/images/vehicule_tricycle.jpg', 90, 500),
-  van('Camionnette', 'Camionnette', 'Cartons, sacs · jusqu’à 1,5 t', 'assets/images/vehicule_camionnette.jpg', 150, 1500),
-  truck('Camion', 'Camion 10 t bâché', 'Palettes, matériaux · jusqu’à 10 t', 'assets/images/vehicule_camion.jpg', 240, 10000),
-  semi('Semi', 'Semi-remorque', 'Gros volumes · jusqu’à 30 t', 'assets/images/vehicule_semi.jpg', 380, 30000);
+  tricycle('Tricycle', 'Tricycle', 'Petits colis, courtes distances', 'assets/images/vehicule_tricycle.jpg', 90, 500, 'TRICYCLE'),
+  van('Camionnette', 'Camionnette', 'Cartons, sacs · jusqu’à 1,5 t', 'assets/images/vehicule_camionnette.jpg', 150, 1500, 'VAN'),
+  truck('Camion', 'Camion 10 t bâché', 'Palettes, matériaux · jusqu’à 10 t', 'assets/images/vehicule_camion.jpg', 240, 10000, 'TRUCK_10T'),
+  semi('Semi', 'Semi-remorque', 'Gros volumes · jusqu’à 30 t', 'assets/images/vehicule_semi.jpg', 380, 30000, 'SEMI_TRAILER');
 
-  const Vehicle(this.short, this.name, this.capacity, this.asset, this.ratePerKm, this.maxKg);
+  const Vehicle(this.short, this.name, this.capacity, this.asset, this.ratePerKm, this.maxKg, this.code);
+
+  /// Code de la catégorie dans le catalogue du serveur.
+  final String code;
+  static Vehicle? ofCode(String code) => values.where((v) => v.code == code).firstOrNull;
   final String short;
   final String name;
   final String capacity;
@@ -52,7 +58,10 @@ class Place {
 enum AddressKind { pickup, dropoff }
 
 class SavedAddress {
-  SavedAddress(this.label, this.place, this.kind, {this.contact = '', this.isDefault = false});
+  SavedAddress(this.label, this.place, this.kind, {this.contact = '', this.isDefault = false, this.id});
+
+  /// Identifiant côté serveur ; nul en démonstration.
+  String? id;
   String label;
   Place place;
   AddressKind kind;
@@ -72,13 +81,19 @@ class Profile {
 
 /// Compte Mobile Money (paiement du chargeur, versement du transporteur).
 class MoneyAccount {
-  MoneyAccount(this.operator, this.phone, {this.isDefault = false});
+  MoneyAccount(this.operator, this.phone, {this.isDefault = false, this.id});
+
+  /// Identifiant côté serveur ; nul en démonstration.
+  String? id;
   String operator;
   String phone;
   bool isDefault;
 }
 
 const mobileMoney = {'mtn': 'MTN MoMo', 'moov': 'Moov Money', 'celtiis': 'Celtiis Cash'};
+
+/// Catégories de marchandises affichées, avec leur code dans le catalogue du serveur.
+const goodsCodes = {'Alimentaire': 'FOOD', 'Matériaux': 'MATERIALS', 'Électroménager': 'APPLIANCES', 'Textile': 'TEXTILE', 'Mobilier': 'FURNITURE', 'Autre': 'OTHER'};
 
 /// Demande en cours de saisie.
 class Draft {
@@ -100,20 +115,25 @@ class Draft {
   String recipientPhone = '0196000034';
   bool handling = true;
 
-  Place get to => dropoff ?? Mock.arzeke;
-  int get km => pickup.roadKmTo(to);
+  /// Prix calculé par le serveur pour cette demande. Nul en démonstration, ou à recalculer.
+  QuoteDto? quote;
+  String promoCode = '';
 
-  /// Durée de route à 55 km/h de moyenne.
+  Place get to => dropoff ?? Mock.arzeke;
+  int get km => quote != null ? math.max(1, (quote!.distanceM / 1000).round()) : pickup.roadKmTo(to);
+
+  /// Durée de route : celle du serveur, sinon 55 km/h de moyenne.
   String get duration {
-    final minutes = (km / 55 * 60).round();
+    final minutes = quote != null ? (quote!.durationS / 60).round() : (km / 55 * 60).round();
     return minutes < 60 ? '$minutes min' : 'environ ${minutes ~/ 60} h${minutes % 60 >= 30 ? ' 30' : ''}';
   }
 
-  // shortcut: prix de démonstration (distance × tarif du véhicule), à remplacer par le calcul du serveur.
-  int get price => math.max(3000, (km * vehicle.ratePerKm / 1000).round() * 1000);
-  int get priceMin => (price * .8 / 1000).round() * 1000;
-  int get priceMax => (price * 1.2 / 1000).round() * 1000;
-  int get deposit => price ~/ 2;
+  /// Prix de démonstration (distance × tarif du véhicule) quand le serveur n'a pas chiffré la demande.
+  int get price => quote?.totalAmount ?? math.max(3000, (km * vehicle.ratePerKm / 1000).round() * 1000);
+  int get priceMin => quote?.priceMin ?? (price * .8 / 1000).round() * 1000;
+  int get priceMax => quote?.priceMax ?? (price * 1.2 / 1000).round() * 1000;
+  int get deposit => quote?.depositAmount ?? price ~/ 2;
+  int get discount => quote?.discountAmount ?? 0;
 
   String get load => byWeight ? (kg >= 1000 ? '${_trim(kg / 1000)} t' : '$kg kg') : '$m3 m³';
   String get cargo => '$category · $load · $parcels colis';
@@ -208,7 +228,10 @@ class Conversation {
 }
 
 class Notif {
-  Notif(this.day, this.icon, this.title, this.text, this.time, this.route, {this.unread = false});
+  Notif(this.day, this.icon, this.title, this.text, this.time, this.route, {this.unread = false, this.id});
+
+  /// Identifiant côté serveur ; nul en démonstration.
+  final String? id;
   final String day;
   final IconData icon;
   final String title;
@@ -248,6 +271,15 @@ String formatPhone(String digits) {
   final d = digits.replaceAll(RegExp(r'\D'), '');
   final pairs = [for (var i = 0; i < d.length && i < 10; i += 2) d.substring(i, i + 2 > d.length ? d.length : i + 2)];
   return pairs.join(' ');
+}
+
+/// Numéro local à 10 chiffres → format international du serveur : +2290197000012.
+String intlPhone(String digits) => '+229${digits.replaceAll(RegExp(r'\D'), '')}';
+
+/// Format international du serveur → numéro local à 10 chiffres.
+String localPhone(String intl) {
+  final d = intl.replaceAll(RegExp(r'\D'), '');
+  return d.startsWith('229') && d.length > 10 ? d.substring(3) : d;
 }
 
 /// Entier groupé par milliers avec espace fine insécable : 108 000.

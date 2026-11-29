@@ -13,6 +13,7 @@ import 'package:ifret/widgets/brand.dart';
 /// Toutes les routes, pour vérifier que chaque écran se construit sans débordement.
 const _routes = [
   R.splash, R.gate, R.onboarding, R.compte, R.telephone, R.code, R.identite, R.conditions,
+  R.connexion, R.oubli, R.oubliCode, R.nouveauMdp,
   R.infos, R.comptes, R.codeApp, R.chat,
   R.c, R.cTrajet, R.cMarchandise, R.cVehicule, R.cDetails, R.cRecap, R.cPaiement, R.cRecherche, R.cSuivi, R.cChat,
   R.cSolde, R.cNotation, R.cRecu, R.cAnnulation, R.cAdresses, R.cAdresse, R.cSignalement, R.cParametres, R.cNotifications, R.cAide,
@@ -151,6 +152,18 @@ void main() {
     await _tap(tester, 'Créer mon compte');
     expect(find.text('Cette adresse e-mail n’est pas valide.'), findsOneWidget);
     await tester.enterText(find.byType(TextFormField).at(3), 'awa@exemple.bj');
+    await _tap(tester, 'Créer mon compte');
+    expect(find.text('Choisis un mot de passe.'), findsOneWidget);
+
+    // Mot de passe trop court, puis confirmation différente, puis correct.
+    await tester.enterText(find.byType(TextFormField).at(4), 'court');
+    await _tap(tester, 'Créer mon compte');
+    expect(find.text('Le mot de passe doit compter au moins 8 caractères.'), findsOneWidget);
+    await tester.enterText(find.byType(TextFormField).at(4), 'motdepasse');
+    await tester.enterText(find.byType(TextFormField).at(5), 'motdepasse2');
+    await _tap(tester, 'Créer mon compte');
+    expect(find.text('Les deux mots de passe ne sont pas identiques.'), findsOneWidget);
+    await tester.enterText(find.byType(TextFormField).at(5), 'motdepasse');
     await _tap(tester, 'Créer mon compte');
 
     expect(find.text('Bonjour, Awa'), findsOneWidget);
@@ -313,13 +326,40 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('connexion : champs obligatoires, puis accès au compte ; mot de passe oublié', (tester) async {
+    await _open(tester, R.compte);
+    await _tap(tester, 'Me connecter');
+    expect(find.text('Content de te revoir'), findsOneWidget);
+    await _tap(tester, 'Me connecter');
+    expect(find.text('Indique un numéro de téléphone.'), findsOneWidget);
+    expect(find.text('Saisis ton mot de passe.'), findsOneWidget);
+
+    await _tap(tester, 'Mot de passe oublié ?');
+    await tester.enterText(find.byType(TextFormField), '0197000012');
+    await _tap(tester, 'Recevoir le code');
+    await tester.enterText(find.byType(TextField), '482159');
+    await _tap(tester, 'Vérifier');
+    expect(find.text('Choisis un nouveau mot de passe'), findsOneWidget);
+    await tester.enterText(find.byType(TextFormField).at(0), 'nouveau-mot');
+    await tester.enterText(find.byType(TextFormField).at(1), 'nouveau-mot');
+    await _tap(tester, 'Enregistrer et me connecter');
+    expect(find.text('Content de te revoir'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextFormField).at(1), 'nouveau-mot');
+    await _tap(tester, 'Me connecter');
+    expect(find.text('Bonjour, Koffi'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('dossier transporteur : incomplet refusé, complet envoyé', (tester) async {
     await _open(tester, R.tDossier);
     await _tap(tester, 'Envoyer mon dossier');
-    expect(find.textContaining('Il manque encore 2 pièces'), findsOneWidget);
-    await _tap(tester, 'Ajouter');
-    await _tap(tester, 'Ajouter');
-    expect(_store(tester).documents.length, 5);
+    // Camion : selfie, assurance, visite technique et autorisation ANaTT manquent.
+    expect(find.textContaining('Il manque encore 4 pièces'), findsOneWidget);
+    for (var i = 0; i < 4; i++) {
+      await _tap(tester, 'Ajouter');
+    }
+    expect(_store(tester).documents.length, 7);
     await _tap(tester, 'Envoyer mon dossier');
     expect(find.text('ILT vérifie ton dossier'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());

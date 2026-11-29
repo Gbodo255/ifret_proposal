@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../api/backend.dart';
 import '../data/store.dart';
 import '../services/device.dart';
 import '../theme/tokens.dart';
+import 'forms.dart';
 import 'ui.dart';
 
 // Mouvement, chargement, réseau, photos et petites fenêtres de choix.
@@ -144,13 +146,24 @@ class AsyncCta extends StatefulWidget {
 class _AsyncCtaState extends State<AsyncCta> {
   bool _busy = false;
 
+  /// Le bouton tourne pendant l'appel au serveur ; une erreur du serveur s'affiche en bas d'écran.
+  /// Sans serveur, un court délai simule l'aller-retour.
   Future<void> _run() async {
     if (widget.validate?.call() == false) return;
     setState(() => _busy = true);
-    await Future<void>.delayed(kServerDelay);
-    if (!mounted) return;
-    setState(() => _busy = false);
-    await widget.action();
+    if (!context.store.live) {
+      await Future<void>.delayed(kServerDelay);
+      if (!mounted) return;
+      setState(() => _busy = false);
+      return widget.action();
+    }
+    try {
+      await widget.action();
+    } on ApiException catch (e) {
+      if (mounted) toast(context, e.userMessage);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   @override
@@ -333,6 +346,22 @@ Future<T?> pickOption<T>(BuildContext context, {required String title, required 
     );
 
 /// Demande de confirmation avant une action qu'on ne peut pas défaire.
+/// Demande le mot de passe du compte avant une action sensible. Nul si on annule.
+Future<String?> askPassword(BuildContext context, {required String title}) {
+  var password = '';
+  return showDialog<String>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(title, style: Ts.h2),
+      content: IfTextField(label: 'Mot de passe', icon: LucideIcons.lock, password: true, autofillHints: const [AutofillHints.password], onChanged: (v) => password = v),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Annuler')),
+        TextButton(onPressed: () => Navigator.pop(context, password.isEmpty ? null : password), child: const Text('Confirmer')),
+      ],
+    ),
+  );
+}
+
 Future<bool> confirm(BuildContext context, {required String title, required String text, required String action, bool danger = false}) async {
   final ok = await showDialog<bool>(
     context: context,

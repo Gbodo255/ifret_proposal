@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../api/backend.dart' show ApiException;
 import '../data/store.dart';
 import '../routes.dart';
 import '../services/device.dart';
@@ -76,7 +77,7 @@ class ProfilTab extends StatelessWidget {
               : [
                   row(LucideIcons.user, 'Informations personnelles', 'Nom, téléphone', R.infos),
                   row(LucideIcons.truck, 'Mon véhicule', '${store.vehicle.name} · ${store.plate}', R.tVehicule, args: true),
-                  row(LucideIcons.fileText, 'Mes documents', '${store.documents.length} pièces sur 5', R.tDossier, args: true),
+                  row(LucideIcons.fileText, 'Mes documents', '${store.documentsDone} pièces sur ${store.requiredDocuments.length}', R.tDossier, args: true),
                   row(LucideIcons.wallet, 'Compte de versement', wallet, R.comptes),
                 ],
         ),
@@ -90,7 +91,9 @@ class ProfilTab extends StatelessWidget {
           icon: LucideIcons.logOut,
           color: context.c.danger,
           onTap: () async {
-            if (await confirm(context, title: 'Se déconnecter ?', text: 'Tu devras ressaisir ton numéro pour revenir.', action: 'Me déconnecter') && context.mounted) context.reset(R.compte);
+            if (!await confirm(context, title: 'Se déconnecter ?', text: 'Tu devras ressaisir ton numéro pour revenir.', action: 'Me déconnecter') || !context.mounted) return;
+            await store.signOut();
+            if (context.mounted) context.reset(R.compte);
           },
         ),
       ],
@@ -116,7 +119,8 @@ class _InfosScreenState extends State<InfosScreen> {
     final store = context.store;
     final me = store.profileOf(widget.role);
     final name = _name ?? me.name, phone = _phone ?? me.phone, email = _email ?? me.email;
-    final nameError = requiredError(name, 'Indique ton prénom et ton nom.');
+    // Le serveur range séparément prénom et nom : il faut les deux.
+    final nameError = requiredError(name, 'Indique ton prénom et ton nom.') ?? (store.live && name.trim().split(RegExp(r'\s+')).length < 2 ? 'Indique ton prénom et ton nom.' : null);
     return Screen(
       top: const TopBar('Informations personnelles'),
       gap: 16,
@@ -127,14 +131,9 @@ class _InfosScreenState extends State<InfosScreen> {
             setState(() => _tried = true);
             return nameError == null && phoneError(phone) == null && emailError(email) == null;
           },
-          action: () {
-            store.update(() {
-              me
-                ..name = name.trim()
-                ..phone = phone
-                ..email = email.trim()
-                ..company = (_company ?? me.company).trim();
-            });
+          action: () async {
+            await store.saveProfile(widget.role, name: name, phone: phone, email: email, company: _company ?? me.company);
+            if (!context.mounted) return;
             toast(context, 'Informations enregistrées');
             Navigator.pop(context);
           },
@@ -143,7 +142,11 @@ class _InfosScreenState extends State<InfosScreen> {
       children: [
         Center(child: Avatar(name.trim().isEmpty ? '?' : name, size: 72, verified: !widget.role.isChargeur)),
         IfTextField(label: 'Prénom et nom', initialValue: me.name, icon: LucideIcons.user, autofillHints: const [AutofillHints.name], error: _tried ? nameError : null, onChanged: (v) => setState(() => _name = v)),
-        PhoneField(initialValue: me.phone, hint: 'Ce numéro identifie ton compte et reçoit les SMS i-fret.', error: _tried ? phoneError(phone) : null, onChanged: (v) => setState(() => _phone = v)),
+        // Avec le serveur, changer de numéro demande un nouveau code SMS : pas depuis cet écran.
+        if (store.live)
+          Labeled('Numéro de téléphone', child: Sub('+229 ${formatPhone(me.phone)} · il identifie ton compte et reçoit les SMS i-fret.'))
+        else
+          PhoneField(initialValue: me.phone, hint: 'Ce numéro identifie ton compte et reçoit les SMS i-fret.', error: _tried ? phoneError(phone) : null, onChanged: (v) => setState(() => _phone = v)),
         if (widget.role.isChargeur) IfTextField(label: 'Entreprise (facultatif)', initialValue: me.company, icon: LucideIcons.building2, onChanged: (v) => _company = v),
         IfTextField(
           label: 'E-mail (facultatif)',
@@ -178,11 +181,7 @@ class ComptesScreen extends StatelessWidget {
           Opt(
             selected: a.isDefault,
             padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
-            onTap: () => store.update(() {
-              for (final other in accounts) {
-                other.isDefault = other == a;
-              }
-            }),
+            onTap: () => _run(context, () => store.setDefaultAccount(role, a)),
             child: Row(
               spacing: 12,
               children: [
@@ -200,6 +199,15 @@ class ComptesScreen extends StatelessWidget {
         const InfoRow(LucideIcons.lock, 'i-fret ne connaît jamais ton code PIN : tu valides chaque paiement sur ton téléphone.'),
       ],
     );
+  }
+
+  /// Lance un appel au serveur ; son erreur s'affiche en bas d'écran.
+  Future<void> _run(BuildContext context, Future<void> Function() call) async {
+    try {
+      await call();
+    } on ApiException catch (e) {
+      if (context.mounted) toast(context, e.userMessage);
+    }
   }
 
   /// Feuille d'ajout ou de modification d'un compte.
@@ -225,21 +233,15 @@ class ComptesScreen extends StatelessWidget {
                 Text(account == null ? 'Nouveau compte Mobile Money' : 'Modifier le compte', style: Ts.h2),
                 PillWrap(options: mobileMoney.values.toList(), isOn: (o) => o == mobileMoney[operator], onPick: (o) => setState(() => operator = mobileMoney.keys.firstWhere((k) => mobileMoney[k] == o))),
                 PhoneField(label: 'Numéro du compte', initialValue: phone, error: tried ? phoneError(phone) : null, onChanged: (v) => setState(() => phone = v)),
-                Cta(
+                AsyncCta(
                   'Enregistrer',
-                  onTap: () {
+                  validate: () {
                     setState(() => tried = true);
-                    if (phoneError(phone) != null) return;
-                    store.update(() {
-                      if (account == null) {
-                        accounts.add(MoneyAccount(operator, phone, isDefault: accounts.isEmpty));
-                      } else {
-                        account
-                          ..operator = operator
-                          ..phone = phone;
-                      }
-                    });
-                    Navigator.pop(context);
+                    return phoneError(phone) == null;
+                  },
+                  action: () async {
+                    await store.saveAccount(role, account, operator, phone);
+                    if (context.mounted) Navigator.pop(context);
                   },
                 ),
                 // Il faut toujours garder au moins un compte.
@@ -248,12 +250,9 @@ class ComptesScreen extends StatelessWidget {
                     'Supprimer ce compte',
                     icon: LucideIcons.trash2,
                     color: context.c.danger,
-                    onTap: () {
-                      store.update(() {
-                        accounts.remove(account);
-                        if (account.isDefault) accounts.first.isDefault = true;
-                      });
-                      Navigator.pop(context);
+                    onTap: () async {
+                      await _run(context, () => store.removeAccount(role, account));
+                      if (context.mounted) Navigator.pop(context);
                     },
                   ),
               ],
@@ -432,10 +431,20 @@ class ParametresScreen extends StatelessWidget {
               InkWell(
                 onTap: () async {
                   final ok = await confirm(context, title: 'Supprimer ton compte ?', text: 'Tes courses, tes adresses et tes messages seront effacés. Cette action est définitive.', action: 'Supprimer', danger: true);
-                  if (ok && context.mounted) {
-                    toast(context, 'Compte supprimé');
-                    context.reset(R.compte);
+                  if (!ok || !context.mounted) return;
+                  if (store.live) {
+                    final password = await askPassword(context, title: 'Confirme avec ton mot de passe');
+                    if (password == null || !context.mounted) return;
+                    try {
+                      await store.deleteMyAccount(password);
+                    } on ApiException catch (e) {
+                      if (context.mounted) toast(context, e.code == 'INVALID_CREDENTIALS' ? 'Mot de passe incorrect.' : e.userMessage);
+                      return;
+                    }
+                    if (!context.mounted) return;
                   }
+                  toast(context, 'Compte supprimé');
+                  context.reset(R.compte);
                 },
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 8),
@@ -463,6 +472,15 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   bool _unreadOnly = false;
 
   @override
+  void initState() {
+    super.initState();
+    // Avec le serveur, la liste se met à jour à chaque ouverture ; sans réseau, on garde la dernière.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.store.loadNotifications().catchError((Object _) {});
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     final c = widget.role.isChargeur;
     final store = context.store;
@@ -482,14 +500,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           children: [
             Expanded(child: PillWrap(options: ['Toutes', unread], isOn: (o) => (o == unread) == _unreadOnly, onPick: (o) => setState(() => _unreadOnly = o == unread))),
             if (count > 0)
-              TextLink(
-                'Tout lire',
-                onTap: () => store.update(() {
-                  for (final n in all) {
-                    n.unread = false;
-                  }
-                }),
-              ),
+              TextLink('Tout lire', onTap: () => store.markRead(widget.role)),
           ],
         ),
         if (shown.isEmpty) const EmptyCard(LucideIcons.bell, 'Tout est lu', 'Tu n’as aucune notification en attente.'),
@@ -506,7 +517,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   roomy: true,
                   trailing: TimeDot(n.time, unread: n.unread),
                   onTap: () {
-                    store.update(() => n.unread = false);
+                    store.markRead(widget.role, [n]);
                     // Une notification qui renvoie à l'accueil ferme simplement la liste.
                     n.route == R.t || n.route == R.c ? Navigator.maybePop(context) : context.go(n.route);
                   },

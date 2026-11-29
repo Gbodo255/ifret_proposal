@@ -51,7 +51,8 @@ class _LocationGateScreenState extends State<LocationGateScreen> with WidgetsBin
     }
     final store = context.store;
     if (here != null) store.update(() => store.here = here);
-    Navigator.pushReplacementNamed(context, R.onboarding);
+    // Session reprise au lancement : son accueil plutôt que l'onboarding.
+    Navigator.pushReplacementNamed(context, store.resumeRoute ?? R.onboarding);
   }
 
   @override

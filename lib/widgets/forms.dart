@@ -31,7 +31,11 @@ class IfTextField extends StatefulWidget {
     this.filled = false,
     this.error,
     this.controller,
+    this.password = false,
   });
+
+  /// Saisie masquée, avec un bouton pour l'afficher.
+  final bool password;
 
   /// Message d'erreur affiché sous le champ, à la place de l'aide.
   final String? error;
@@ -59,6 +63,7 @@ class IfTextField extends StatefulWidget {
 
 class _IfTextFieldState extends State<IfTextField> {
   final _focus = FocusNode();
+  bool _hidden = true;
 
   @override
   void initState() {
@@ -112,6 +117,9 @@ class _IfTextFieldState extends State<IfTextField> {
                     keyboardType: widget.keyboardType,
                     inputFormatters: widget.inputFormatters,
                     autofillHints: widget.autofillHints,
+                    obscureText: widget.password && _hidden,
+                    enableSuggestions: !widget.password,
+                    autocorrect: !widget.password,
                     onChanged: widget.onChanged,
                     minLines: widget.minLines,
                     maxLines: multi ? 6 : 1,
@@ -120,6 +128,13 @@ class _IfTextFieldState extends State<IfTextField> {
                   ),
                 ),
                 if (widget.suffix != null) affix(widget.suffix!, end: true),
+                if (widget.password)
+                  IconButton(
+                    tooltip: _hidden ? 'Afficher le mot de passe' : 'Masquer le mot de passe',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => setState(() => _hidden = !_hidden),
+                    icon: Icon(_hidden ? LucideIcons.eye : LucideIcons.eyeOff, color: c.muted, size: 20),
+                  ),
               ],
             ),
           ),
@@ -535,6 +550,14 @@ String? phoneError(String digits) {
   if (digits.isEmpty) return 'Indique un numéro de téléphone.';
   if (digits.length != 10) return 'Le numéro doit compter 10 chiffres.';
   if (!digits.startsWith('01')) return 'Un numéro béninois commence par 01.';
+  return null;
+}
+
+/// Règle du serveur : 8 caractères au moins.
+String? passwordError(String value) {
+  if (value.isEmpty) return 'Choisis un mot de passe.';
+  if (value.length < 8) return 'Le mot de passe doit compter au moins 8 caractères.';
+  if (value.length > 128) return 'Le mot de passe est trop long.';
   return null;
 }
 

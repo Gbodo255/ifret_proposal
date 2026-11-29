@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../api/backend.dart' show ApiException;
 import '../../data/store.dart';
 import '../../routes.dart';
 import '../../services/device.dart';
@@ -67,7 +68,9 @@ class _TVehiculeScreenState extends State<TVehiculeScreen> {
             setState(() => _tried = true);
             return plateError == null && capacityError == null && photosError == null;
           },
-          action: () {
+          action: () async {
+            await store.saveVehicle();
+            if (!context.mounted) return;
             if (!widget.editing) return context.go(R.tDossier);
             toast(context, 'Véhicule enregistré');
             Navigator.pop(context);
@@ -122,13 +125,26 @@ class _TVehiculeScreenState extends State<TVehiculeScreen> {
   }
 }
 
-const _documents = [
-  (LucideIcons.idCard, 'Pièce d’identité', 'CNI ou passeport · recto verso'),
-  (LucideIcons.badgeCheck, 'Permis de conduire', 'Expire le 14 mars 2029'),
-  (LucideIcons.fileText, 'Carte grise', 'Au nom du propriétaire du véhicule'),
-  (LucideIcons.shieldCheck, 'Assurance du véhicule', 'En cours de validité'),
-  (LucideIcons.scrollText, 'Visite technique', 'Dernier contrôle'),
-];
+/// Pièces du dossier, par type du serveur.
+const _documents = {
+  'ID_CARD': (LucideIcons.idCard, 'Pièce d’identité', 'CNI ou passeport · recto verso'),
+  'DRIVING_LICENSE': (LucideIcons.badgeCheck, 'Permis de conduire', 'Avec sa date d’expiration'),
+  'SELFIE': (LucideIcons.scanFace, 'Photo de toi', 'Visage bien visible, sans lunettes'),
+  'VEHICLE_REGISTRATION': (LucideIcons.fileText, 'Carte grise', 'Au nom du propriétaire du véhicule'),
+  'INSURANCE': (LucideIcons.shieldCheck, 'Assurance du véhicule', 'En cours de validité'),
+  'TECHNICAL_INSPECTION': (LucideIcons.scrollText, 'Visite technique', 'Dernier contrôle'),
+  'ANATT_AUTHORIZATION': (LucideIcons.stamp, 'Autorisation ANaTT', 'Obligatoire pour les camions et semi-remorques'),
+};
+
+/// Motifs de refus des pièces, tels que le serveur les code.
+const _rejections = {
+  'BLURRY_PHOTO': 'photo floue',
+  'EXPIRED': 'pièce expirée',
+  'NAME_MISMATCH': 'le nom ne correspond pas',
+  'UNREADABLE': 'illisible',
+  'WRONG_DOCUMENT': 'ce n’est pas la bonne pièce',
+  'OTHER': 'à reprendre',
+};
 
 /// Pièces du dossier : chaque pièce se photographie depuis l'application.
 class TDossierScreen extends StatefulWidget {
@@ -142,15 +158,43 @@ class TDossierScreen extends StatefulWidget {
 class _TDossierScreenState extends State<TDossierScreen> {
   bool _tried = false;
 
+  /// Pièces en cours d'envoi au serveur.
+  final _sending = <String>{};
+
   @override
   Widget build(BuildContext context) {
     final store = context.store;
     final added = store.documents;
-    final missing = _documents.length - added.length;
+    final required = store.requiredDocuments;
+    final done = store.documentsDone;
+    final missing = required.length - done;
+    final payout = store.accountsOf(Role.transporteur).where((a) => a.isDefault).firstOrNull ?? store.accountsOf(Role.transporteur).firstOrNull;
+    final payoutMissing = store.live && payout == null;
 
-    Future<void> capture(int i) async {
+    Future<void> capture(String type) async {
       final path = await pickPhoto(context);
-      if (path != null) store.update(() => added.add(i));
+      if (path == null || !context.mounted) return;
+      String? expiresAt;
+      if (store.live && expiringDocuments.contains(type)) {
+        final now = DateTime.now();
+        final date = await showDatePicker(
+          context: context,
+          helpText: 'Date d’expiration de la pièce',
+          firstDate: now.add(const Duration(days: 1)),
+          initialDate: now.add(const Duration(days: 365)),
+          lastDate: DateTime(now.year + 30),
+        );
+        if (date == null || !context.mounted) return;
+        expiresAt = '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+      }
+      setState(() => _sending.add(type));
+      try {
+        await store.addDocument(type, path, expiresAt: expiresAt);
+      } on ApiException catch (e) {
+        if (context.mounted) toast(context, e.userMessage);
+      } finally {
+        if (mounted) setState(() => _sending.remove(type));
+      }
     }
 
     return Screen(
@@ -164,11 +208,16 @@ class _TDossierScreenState extends State<TDossierScreen> {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Lab('${added.length} pièces sur ${_documents.length}'),
-              SizedBox(width: 120, child: ProgressBar(added.length / _documents.length)),
+              Lab('$done pièces sur ${required.length}'),
+              SizedBox(width: 120, child: ProgressBar(done / required.length)),
             ],
           ),
         ),
+        if (_tried && missing == 0 && payoutMissing)
+          Semantics(
+            liveRegion: true,
+            child: Text('Ajoute le numéro Mobile Money qui recevra tes versements.', style: Ts.small.copyWith(fontWeight: FontWeight.w600, color: context.c.danger)),
+          ),
         if (_tried && missing > 0)
           Semantics(
             liveRegion: true,
@@ -184,9 +233,12 @@ class _TDossierScreenState extends State<TDossierScreen> {
             'Envoyer mon dossier',
             validate: () {
               setState(() => _tried = true);
-              return missing == 0;
+              return missing == 0 && !payoutMissing && _sending.isEmpty;
             },
-            action: () => context.reset(R.tAttente),
+            action: () async {
+              await store.submitDossier();
+              if (context.mounted) context.reset(R.tAttente);
+            },
           ),
       ],
       children: [
@@ -194,17 +246,31 @@ class _TDossierScreenState extends State<TDossierScreen> {
           padding: EdgeInsets.only(bottom: 4),
           child: Heading('Tes documents', sub: 'Une photo nette de chaque pièce. ILT les vérifie avant d’ouvrir ton compte.'),
         ),
-        for (final (i, (icon, title, detail)) in _documents.indexed)
+        for (final type in required)
           AppCard(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             child: Li(
-              icon: icon,
-              title: title,
-              subtitle: detail,
+              icon: _documents[type]!.$1,
+              title: _documents[type]!.$2,
+              subtitle: store.rejectedDocuments.containsKey(type) ? 'Refusée par ILT : ${_rejections[store.rejectedDocuments[type]] ?? 'à reprendre'}' : _documents[type]!.$3,
               padding: EdgeInsets.zero,
-              trailing: added.contains(i)
-                  ? Tag('Ajouté', tone: Tone.success, icon: LucideIcons.check, onTap: () => capture(i))
-                  : Tag('Ajouter', tone: Tone.dark, icon: LucideIcons.camera, onTap: () => capture(i)),
+              trailing: _sending.contains(type)
+                  ? const SizedBox.square(dimension: 22, child: CircularProgressIndicator(strokeWidth: 2.5))
+                  : added.contains(type)
+                      ? Tag('Ajouté', tone: Tone.success, icon: LucideIcons.check, onTap: () => capture(type))
+                      : Tag(store.rejectedDocuments.containsKey(type) ? 'Reprendre' : 'Ajouter', tone: Tone.dark, icon: LucideIcons.camera, onTap: () => capture(type)),
+            ),
+          ),
+        if (store.live)
+          AppCard(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            onTap: () => context.go(R.comptes, args: Role.transporteur),
+            child: Li(
+              icon: LucideIcons.wallet,
+              title: 'Compte de versement',
+              subtitle: payout == null ? 'Le numéro Mobile Money qui reçoit tes gains' : '${mobileMoney[payout.operator]} · ${formatPhone(payout.phone)}',
+              padding: EdgeInsets.zero,
+              trailing: payout == null ? const Tag('Ajouter', tone: Tone.dark, icon: LucideIcons.plus) : const Tag('Ajouté', tone: Tone.success, icon: LucideIcons.check),
             ),
           ),
         const Padding(padding: EdgeInsets.all(4), child: InfoRow(LucideIcons.lock, 'Tes documents ne sont vus que par l’équipe ILT. Touche une pièce ajoutée pour la reprendre.')),
@@ -214,12 +280,39 @@ class _TDossierScreenState extends State<TDossierScreen> {
 }
 
 /// Dossier envoyé, en attente de vérification.
-class TAttenteScreen extends StatelessWidget {
+class TAttenteScreen extends StatefulWidget {
   const TAttenteScreen({super.key});
+
+  @override
+  State<TAttenteScreen> createState() => _TAttenteScreenState();
+}
+
+class _TAttenteScreenState extends State<TAttenteScreen> {
+  /// Redemande l'état du dossier ; validé, il ouvre l'accueil.
+  Future<void> _refresh() async {
+    final store = context.store;
+    await store.loadCarrier();
+    if (!mounted) return;
+    final status = store.carrierStatus;
+    if (status == 'ACTIVE') return context.home(Role.transporteur);
+    if (status == 'DRAFT' || status == 'CHANGES_REQUESTED') return;
+    toast(context, 'Ton dossier est toujours en cours de vérification.');
+  }
 
   @override
   Widget build(BuildContext context) {
     final store = context.store;
+    final status = store.carrierStatus;
+    final changes = status == 'CHANGES_REQUESTED' || status == 'DRAFT';
+    final closed = status == 'REJECTED' || status == 'SUSPENDED';
+    final reason = store.verificationReason;
+    final hours = store.verificationHours;
+    final (title, text, tag) = switch (status) {
+      'REJECTED' => ('Dossier refusé', 'ILT n’a pas pu valider ton dossier. Contacte l’assistance pour en savoir plus.', 'Refusé'),
+      'SUSPENDED' => ('Compte suspendu', 'Ton compte transporteur est suspendu. Contacte l’assistance ILT.', 'Suspendu'),
+      'CHANGES_REQUESTED' || 'DRAFT' => ('Dossier à compléter', 'ILT a besoin que tu reprennes certaines pièces avant de valider ton compte.', 'À compléter'),
+      _ => ('ILT vérifie ton dossier', 'On te prévient par SMS dès que c’est fait. Tu recevras tes premières missions juste après.', 'Dossier envoyé'),
+    };
     return Screen(
       top: SizedBox(
         height: 56,
@@ -236,16 +329,21 @@ class TAttenteScreen extends StatelessWidget {
       ),
       padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
       gap: 16,
-      // Aperçu de la maquette : en production, la validation arrive d'ILT.
       foot: [
-        Cta(
-          'Aperçu : dossier validé',
-          tone: CtaTone.outline,
-          onTap: () {
-            store.update(() => store.dossierValidated = true);
-            context.home(Role.transporteur);
-          },
-        ),
+        if (!store.live)
+          // Aperçu de la maquette : en production, la validation arrive d'ILT.
+          Cta(
+            'Aperçu : dossier validé',
+            tone: CtaTone.outline,
+            onTap: () {
+              store.update(() => store.dossierValidated = true);
+              context.home(Role.transporteur);
+            },
+          )
+        else if (changes)
+          Cta('Compléter mon dossier', onTap: () => context.go(R.tDossier))
+        else if (!closed)
+          AsyncCta('Actualiser', tone: CtaTone.outline, icon: LucideIcons.refreshCw, action: _refresh),
       ],
       children: [
         AppCard(
@@ -255,10 +353,11 @@ class TAttenteScreen extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             spacing: 8,
             children: [
-              const Ic(LucideIcons.shieldCheck, bg: Colors.white),
-              Padding(padding: const EdgeInsets.only(top: 8), child: Semantics(header: true, child: const Text('ILT vérifie ton dossier', style: Ts.h1))),
-              const Text('On te prévient par SMS dès que c’est fait. Tu recevras tes premières missions juste après.'),
-              const Padding(padding: EdgeInsets.only(top: 6), child: Tag('Dossier envoyé', tone: Tone.dark)),
+              Ic(changes || closed ? LucideIcons.fileWarning : LucideIcons.shieldCheck, bg: Colors.white),
+              Padding(padding: const EdgeInsets.only(top: 8), child: Semantics(header: true, child: Text(title, style: Ts.h1))),
+              Text(text),
+              if (reason != null && reason.isNotEmpty && (changes || closed)) Text('Motif : $reason', style: Ts.b),
+              Padding(padding: const EdgeInsets.only(top: 6), child: Tag(tag, tone: Tone.dark)),
             ],
           ),
         ),
@@ -267,13 +366,16 @@ class TAttenteScreen extends StatelessWidget {
             spacing: 16,
             children: [
               CheckStep(const Ck.done(), 'Compte et véhicule', '${store.vehicle.name} · ${store.plate}'),
-              const CheckStep(Ck.done(), 'Documents reçus', '5 pièces sur 5'),
-              const CheckStep(Ck.now(), 'Vérification par ILT', 'En cours'),
+              CheckStep(changes ? const Ck.now() : const Ck.done(), 'Documents reçus', '${store.live ? store.documentsDone : 5} pièces sur ${store.live ? store.requiredDocuments.length : 5}'),
+              CheckStep(changes ? const Ck.todo() : const Ck.now(), 'Vérification par ILT', changes ? 'En attente de tes pièces' : 'En cours'),
               const CheckStep(Ck.todo(), 'Compte activé', 'Tu pourras passer en ligne'),
             ],
           ),
         ),
-        const Padding(padding: EdgeInsets.symmetric(horizontal: 4), child: Lab('Délai habituel : moins de 24 h les jours ouvrés.')),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Lab(store.live ? 'Délai habituel : moins de $hours h les jours ouvrés.' : 'Délai habituel : moins de 24 h les jours ouvrés.'),
+        ),
       ],
     );
   }
