@@ -5376,7 +5376,7 @@
             "name": "q",
             "required": false,
             "in": "query",
-            "description": "Part of the payment reference, the KKiaPay transaction id, the mission reference or the payer phone.",
+            "description": "Part of the payment reference, the aggregator transaction id, the mission reference or the payer phone.",
             "schema": {
               "type": "string"
             }
@@ -8082,7 +8082,7 @@
             "bearer": []
           }
         ],
-        "summary": "Pay the deposit or the balance (remotely, or with the driver's QR token or short code): amount computed by the server, KKiaPay widget session or request sent to the phone; follow payment:status (422 PAYMENT_NOT_DUE, BALANCE_NOT_DUE, INVALID_PAYMENT_QR, PAYMENT_MODE_UNAVAILABLE; 409 PAYMENT_IN_PROGRESS, PAYMENT_ALREADY_CONFIRMED)",
+        "summary": "Pay the deposit or the balance (remotely, or with the driver's QR token or short code): amount and payment fees computed by the server, request sent to the payer's phone (or, on the KKiaPay fallback, its widget session); follow payment:status (422 PAYMENT_NOT_DUE, BALANCE_NOT_DUE, INVALID_PAYMENT_QR, PAYMENT_MODE_UNAVAILABLE; 409 PAYMENT_IN_PROGRESS, PAYMENT_ALREADY_CONFIRMED)",
         "tags": [
           "payments"
         ]
@@ -8128,7 +8128,7 @@
             "bearer": []
           }
         ],
-        "summary": "Read the status from KKiaPay now (502 PROVIDER_UNAVAILABLE); the webhook does it anyway",
+        "summary": "Read the status from the payment aggregator now (502 PROVIDER_UNAVAILABLE); the webhook does it anyway",
         "tags": [
           "payments"
         ]
@@ -8716,7 +8716,7 @@
             "bearer": []
           }
         ],
-        "summary": "REQUESTED → APPROVED: ready to be paid by hand",
+        "summary": "REQUESTED → APPROVED: ready to be sent through FedaPay or paid by hand",
         "tags": [
           "admin-finance"
         ]
@@ -8813,8 +8813,98 @@
         ]
       }
     },
+    "/api/v1/admin/payouts/{id}/send": {
+      "post": {
+        "description": "The payout is claimed (PROCESSING, `gateway` FEDAPAY, `attempts` + 1), then sent from the FedaPay balance to its payout number (FedaPay reference: the payout reference, suffixed with the attempt from the second send); `gatewayPayoutId` once FedaPay answers. `payout.verify` then reads it every minute: SENT → PAID with the FedaPay fees in `fee` (paid by i-fret), like mark-paid; FAILED → FAILED, amount credited back, like mark-failed, Finance alerted; never created after 10 minutes → APPROVED again, Finance alerted. When the outcome is unknown (FedaPay unreachable, timeout, 5xx), 200 with the payout still PROCESSING and failureReason SEND_UNCONFIRMED: the check finds it by its reference. A FAILED payout can be sent again: its amount is debited again first. Audited (`payout.send`, `payout.send_refused`).\n\nErrors: 409 INVALID_STATUS_TRANSITION (not APPROVED or FAILED, e.g. already being sent), 409 RESOURCE_BUSY (a send, check or manual closing of this payout is running), 422 INSUFFICIENT_BALANCE (FAILED payout: the carrier balance no longer has the amount), 422 INVALID_PAYOUT_PHONE (not a +229 number), 422 PAYOUT_NOT_ALLOWED (FedaPay payouts not configured), 422 PROVIDER_BALANCE_INSUFFICIENT (FedaPay balance too low), 502 PROVIDER_UNAVAILABLE (FedaPay refused the send, or its balance could not be read). When FedaPay refuses the send, the payout is APPROVED again with the code in failureReason.",
+        "operationId": "AdminPayoutsController_send_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Unique key of this operation (8-64 chars). Retries reuse the same key.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminPayoutDetailDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requires payouts.approve"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "APPROVED → PROCESSING: send through FedaPay payouts (one click)",
+        "tags": [
+          "admin-finance"
+        ]
+      }
+    },
+    "/api/v1/admin/payouts/{id}/check": {
+      "post": {
+        "description": "A payout PROCESSING is read from FedaPay (by payout id, or by the reference of its attempt): SENT → PAID, FAILED → FAILED (amount credited back), never created after 10 minutes → APPROVED; otherwise unchanged. Audited when it changes. Errors: 409 INVALID_STATUS_TRANSITION (not being sent), 409 RESOURCE_BUSY, 502 PROVIDER_UNAVAILABLE (FedaPay cannot be read).",
+        "operationId": "AdminPayoutsController_check_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminPayoutDetailDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requires payouts.approve"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Read the FedaPay payout of a payout being sent, now",
+        "tags": [
+          "admin-finance"
+        ]
+      }
+    },
     "/api/v1/admin/payouts/{id}/mark-paid": {
       "post": {
+        "description": "A payout being sent (PROCESSING) is read from FedaPay first: paid by hand only when FedaPay failed it or never created it (after 10 minutes); when FedaPay sent it, it is PAID by FedaPay and the answer is 409. A FAILED payout is debited again first (422 INSUFFICIENT_BALANCE when the balance no longer has it). Errors: 409 INVALID_STATUS_TRANSITION (already closed, sent or still being sent by FedaPay), 409 RESOURCE_BUSY, 502 PROVIDER_UNAVAILABLE (FedaPay cannot be read).",
         "operationId": "AdminPayoutsController_markPaid_v1",
         "parameters": [
           {
@@ -8856,7 +8946,7 @@
             "bearer": []
           }
         ],
-        "summary": "APPROVED → PAID: the Mobile Money reference, the date and an optional proof",
+        "summary": "APPROVED (or FAILED) → PAID by hand: the Mobile Money reference, the date and an optional proof",
         "tags": [
           "admin-finance"
         ]
@@ -8864,6 +8954,7 @@
     },
     "/api/v1/admin/payouts/{id}/mark-failed": {
       "post": {
+        "description": "A payout being sent (PROCESSING) is read from FedaPay first: FAILED there is applied as is (200), never created (after 10 minutes) is failed by hand, SENT is applied (PAID, 409), still running is 409. Errors: 409 INVALID_STATUS_TRANSITION, 409 RESOURCE_BUSY, 502 PROVIDER_UNAVAILABLE (FedaPay cannot be read).",
         "operationId": "AdminPayoutsController_markFailed_v1",
         "parameters": [
           {
@@ -9205,8 +9296,108 @@
         ]
       }
     },
+    "/api/v1/admin/refunds/{id}/send": {
+      "post": {
+        "description": "A refund to send (MANUAL, PENDING), whose send failed, or whose KKiaPay revert failed (FAILED) is claimed (PROCESSING, method PAYOUT, `attempts` + 1) then sent from the FedaPay balance to the payer number, or to `phone` and `operator` when given (both or neither). On success: `gatewayPayoutId`; `refund.verify` then reads the payout every minute until SUCCEEDED (fees in `gatewayFee`, shipper notified) or FAILED (Finance alerted; send again or mark paid by hand). When the outcome is unknown (FedaPay unreachable, timeout, 5xx), 200 with the refund still PROCESSING and failureReason SEND_UNCONFIRMED: the check finds the payout by its reference, and fails the refund when FedaPay never created it (after 10 minutes). Audited (`refund.send`, `refund.send_refused`).\n\nErrors: 409 INVALID_STATUS_TRANSITION (not PENDING or FAILED, e.g. already being sent), 409 PAYOUT_NOT_ALLOWED (KKiaPay revert not failed), 409 RESOURCE_BUSY (a send, check or mark-paid of this refund is running), 409 CONFLICT (a failed refund no longer fits in what is left of its payment), 422 VALIDATION_FAILED (phone without operator or the reverse), 422 INVALID_PAYOUT_PHONE (not a +229 number), 422 PAYOUT_NOT_ALLOWED (FedaPay payouts not configured), 422 PROVIDER_BALANCE_INSUFFICIENT (FedaPay balance too low: nothing changes, or FAILED when FedaPay refused it for that reason), 502 PROVIDER_UNAVAILABLE (FedaPay refused the send: FAILED with the code in failureReason; or the balance could not be read: nothing changes).",
+        "operationId": "AdminRefundsController_send_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Unique key of this operation (8-64 chars). Retries reuse the same key.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendRefundDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminRefundDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requires payouts.approve"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Send the refund through FedaPay payouts (one click)",
+        "tags": [
+          "admin-finance"
+        ]
+      }
+    },
+    "/api/v1/admin/refunds/{id}/check": {
+      "post": {
+        "description": "A refund PROCESSING (method PAYOUT) is read from FedaPay (by payout id, or by the reference of its attempt): SENT → SUCCEEDED, FAILED → FAILED, not created after 10 minutes → FAILED (to send again or pay by hand); otherwise unchanged. Audited when it changes. Errors: 409 INVALID_STATUS_TRANSITION (not being sent), 409 RESOURCE_BUSY, 502 PROVIDER_UNAVAILABLE (FedaPay cannot be read).",
+        "operationId": "AdminRefundsController_check_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminRefundDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requires payouts.approve"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Read the FedaPay payout of a refund being sent, now",
+        "tags": [
+          "admin-finance"
+        ]
+      }
+    },
     "/api/v1/admin/refunds/{id}/mark-paid": {
       "post": {
+        "description": "A refund to send (MANUAL, PENDING or FAILED), or whose FedaPay payout or KKiaPay revert FAILED (it becomes MANUAL), goes SUCCEEDED. A refund being sent (PROCESSING) is read from FedaPay first: marked paid only when FedaPay failed it or never created it (after 10 minutes). Errors: 409 INVALID_STATUS_TRANSITION (already paid, sent by FedaPay meanwhile (then SUCCEEDED), still being sent by FedaPay, or a KKiaPay revert not failed), 409 RESOURCE_BUSY (a send of this refund is running), 409 CONFLICT (a failed refund no longer fits in what is left of its payment), 502 PROVIDER_UNAVAILABLE (FedaPay cannot be read).",
         "operationId": "AdminRefundsController_markPaid_v1",
         "parameters": [
           {
@@ -9248,7 +9439,7 @@
             "bearer": []
           }
         ],
-        "summary": "A manual refund was paid by hand: its Mobile Money reference",
+        "summary": "A refund was paid by hand: its Mobile Money reference",
         "tags": [
           "admin-finance"
         ]
@@ -11175,7 +11366,7 @@
             "bearer": []
           }
         ],
-        "summary": "Cancel with a reason and a note, audited: free before acceptance (AWAITING_DECISION included: deposit refunded in full through KKiaPay, promo released); afterwards (until the destination) refund decided by the admin (refundAmount); 409 INVALID_MISSION_TRANSITION after the balance is paid",
+        "summary": "Cancel with a reason and a note, audited: free before acceptance (AWAITING_DECISION included: deposit refunded in full, promo released); afterwards (until the destination) refund decided by the admin (refundAmount); 409 INVALID_MISSION_TRANSITION after the balance is paid",
         "tags": [
           "admin-missions"
         ]
@@ -16531,12 +16722,25 @@
           },
           "amount": {
             "type": "number",
-            "description": "XOF, without the KKiaPay fee."
+            "description": "XOF due for the mission, without the payment fees: the amount the mission money (settlement, refunds, receipts) is based on."
+          },
+          "customerFee": {
+            "type": "number",
+            "description": "Payment fees the server added for the shipper on top of amount (FedaPay: payments.fedapay_fee_rate); 0 with KKiaPay, whose fees come on top on its side."
+          },
+          "chargedAmount": {
+            "type": "number",
+            "description": "What the aggregator was asked for: amount + customerFee (amount with KKiaPay)."
           },
           "gatewayFee": {
             "type": "number",
             "nullable": true,
-            "description": "KKiaPay fee paid by the shipper on top of amount."
+            "description": "Fees the aggregator reported on the transaction, paid by the shipper."
+          },
+          "feeDifference": {
+            "type": "number",
+            "nullable": true,
+            "description": "FedaPay: gatewayFee − customerFee once the aggregator reported its fees (positive: i-fret collected less than the fees, negative: more). Nothing is booked automatically; null when unknown or with KKiaPay."
           },
           "operator": {
             "type": "string",
@@ -16618,7 +16822,10 @@
           "purpose",
           "payer",
           "amount",
+          "customerFee",
+          "chargedAmount",
           "gatewayFee",
+          "feeDifference",
           "operator",
           "payerPhone",
           "channel",
@@ -17468,12 +17675,25 @@
           },
           "amount": {
             "type": "number",
-            "description": "XOF, without the KKiaPay fee."
+            "description": "XOF due for the mission, without the payment fees: the amount the mission money (settlement, refunds, receipts) is based on."
+          },
+          "customerFee": {
+            "type": "number",
+            "description": "Payment fees the server added for the shipper on top of amount (FedaPay: payments.fedapay_fee_rate); 0 with KKiaPay, whose fees come on top on its side."
+          },
+          "chargedAmount": {
+            "type": "number",
+            "description": "What the aggregator was asked for: amount + customerFee (amount with KKiaPay)."
           },
           "gatewayFee": {
             "type": "number",
             "nullable": true,
-            "description": "KKiaPay fee paid by the shipper on top of amount."
+            "description": "Fees the aggregator reported on the transaction, paid by the shipper."
+          },
+          "feeDifference": {
+            "type": "number",
+            "nullable": true,
+            "description": "FedaPay: gatewayFee − customerFee once the aggregator reported its fees (positive: i-fret collected less than the fees, negative: more). Nothing is booked automatically; null when unknown or with KKiaPay."
           },
           "operator": {
             "type": "string",
@@ -17571,7 +17791,10 @@
           "purpose",
           "payer",
           "amount",
+          "customerFee",
+          "chargedAmount",
           "gatewayFee",
+          "feeDifference",
           "operator",
           "payerPhone",
           "channel",
@@ -17719,7 +17942,7 @@
           },
           "manualRefundsPending": {
             "type": "number",
-            "description": "MANUAL refunds PENDING or PROCESSING."
+            "description": "Refunds to send (MANUAL PENDING or PROCESSING) or to send again (MANUAL or PAYOUT FAILED)."
           },
           "missionsAwaitingDecision": {
             "type": "number",
@@ -20159,7 +20382,7 @@
           },
           "refundAmount": {
             "type": "number",
-            "description": "Refunded to the Mobile Money number, KKiaPay fees excluded."
+            "description": "Refunded to the Mobile Money number, payment fees excluded."
           }
         },
         "required": [
@@ -20651,7 +20874,7 @@
         "properties": {
           "transactionId": {
             "type": "string",
-            "description": "Transaction id given by the KKiaPay module (WIDGET), a hint only: the server reads the transaction from KKiaPay and checks it carries this payment reference."
+            "description": "Transaction id given by the KKiaPay module (WIDGET mode, KKiaPay only), a hint used when the payment has none yet: the server reads the transaction from the aggregator and checks it carries this payment reference. Not needed with FedaPay (the server knows its transaction)."
           }
         }
       },
@@ -20909,7 +21132,8 @@
             "type": "number"
           },
           "fee": {
-            "type": "number"
+            "type": "number",
+            "description": "Fees of the FedaPay send, paid by i-fret: never taken from the amount (0 when paid by hand)."
           },
           "status": {
             "type": "string",
@@ -21050,7 +21274,8 @@
             "type": "number"
           },
           "fee": {
-            "type": "number"
+            "type": "number",
+            "description": "Fees of the FedaPay send, paid by i-fret: never taken from the amount (0 when paid by hand)."
           },
           "status": {
             "type": "string",
@@ -21127,6 +21352,24 @@
           "proofFileKey": {
             "type": "string",
             "nullable": true
+          },
+          "gateway": {
+            "type": "string",
+            "enum": [
+              "KKIAPAY",
+              "FEDAPAY"
+            ],
+            "nullable": true,
+            "description": "FEDAPAY once sent through FedaPay payouts; null when paid by hand."
+          },
+          "gatewayPayoutId": {
+            "type": "string",
+            "nullable": true,
+            "description": "FedaPay payout id of the last send."
+          },
+          "attempts": {
+            "type": "number",
+            "description": "FedaPay sends tried so far."
           },
           "updatedAt": {
             "format": "date-time",
@@ -21155,6 +21398,9 @@
           "approvedByAdminId",
           "paidByAdminId",
           "proofFileKey",
+          "gateway",
+          "gatewayPayoutId",
+          "attempts",
           "updatedAt"
         ]
       },
@@ -21179,7 +21425,8 @@
             "type": "number"
           },
           "fee": {
-            "type": "number"
+            "type": "number",
+            "description": "Fees of the FedaPay send, paid by i-fret: never taken from the amount (0 when paid by hand)."
           },
           "status": {
             "type": "string",
@@ -21256,6 +21503,24 @@
           "proofFileKey": {
             "type": "string",
             "nullable": true
+          },
+          "gateway": {
+            "type": "string",
+            "enum": [
+              "KKIAPAY",
+              "FEDAPAY"
+            ],
+            "nullable": true,
+            "description": "FEDAPAY once sent through FedaPay payouts; null when paid by hand."
+          },
+          "gatewayPayoutId": {
+            "type": "string",
+            "nullable": true,
+            "description": "FedaPay payout id of the last send."
+          },
+          "attempts": {
+            "type": "number",
+            "description": "FedaPay sends tried so far."
           },
           "updatedAt": {
             "format": "date-time",
@@ -21295,6 +21560,9 @@
           "approvedByAdminId",
           "paidByAdminId",
           "proofFileKey",
+          "gateway",
+          "gatewayPayoutId",
+          "attempts",
           "updatedAt",
           "proofUrl",
           "ledgerEntries"
@@ -21422,17 +21690,56 @@
               "GATEWAY",
               "MANUAL",
               "PAYOUT"
-            ]
+            ],
+            "description": "MANUAL: to send (PENDING), or paid by hand (SUCCEEDED with manualReference). PAYOUT: sent through FedaPay payouts. GATEWAY: full KKiaPay revert."
           },
           "payerUserId": {
             "type": "string",
             "description": "Shipper to pay: the payer of the payment."
           },
           "payerPhone": {
-            "type": "string"
+            "type": "string",
+            "description": "Number the shipper paid from."
           },
           "operator": {
-            "type": "string"
+            "type": "string",
+            "description": "Operator the shipper paid with."
+          },
+          "payoutPhone": {
+            "type": "string",
+            "description": "Number the refund is (or was) sent to: the payer number unless the team changed it on send."
+          },
+          "payoutOperator": {
+            "type": "string",
+            "enum": [
+              "MTN",
+              "MOOV",
+              "CELTIIS"
+            ],
+            "description": "Operator the refund is (or was) sent with."
+          },
+          "gateway": {
+            "type": "string",
+            "enum": [
+              "KKIAPAY",
+              "FEDAPAY"
+            ],
+            "nullable": true,
+            "description": "Aggregator that sent it: FEDAPAY for a payout (PAYOUT), KKIAPAY for a full revert (GATEWAY)."
+          },
+          "gatewayPayoutId": {
+            "type": "string",
+            "nullable": true,
+            "description": "FedaPay payout id of the last send (PAYOUT)."
+          },
+          "gatewayFee": {
+            "type": "number",
+            "nullable": true,
+            "description": "FedaPay fees of the payout, paid by i-fret."
+          },
+          "attempts": {
+            "type": "number",
+            "description": "FedaPay sends tried so far."
           },
           "manualReference": {
             "type": "string",
@@ -21481,6 +21788,12 @@
           "payerUserId",
           "payerPhone",
           "operator",
+          "payoutPhone",
+          "payoutOperator",
+          "gateway",
+          "gatewayPayoutId",
+          "gatewayFee",
+          "attempts",
           "manualReference",
           "requestedByAdminId",
           "paidByAdminId",
@@ -21582,6 +21895,25 @@
           "carrierBalanceDebitAmount",
           "refunds"
         ]
+      },
+      "SendRefundDto": {
+        "type": "object",
+        "properties": {
+          "phone": {
+            "type": "string",
+            "example": "+2290197000012",
+            "description": "Mobile Money number to send to (+229), given with `operator`. Default: the number already on the refund, i.e. the one the shipper paid from."
+          },
+          "operator": {
+            "type": "string",
+            "enum": [
+              "MTN",
+              "MOOV",
+              "CELTIIS"
+            ],
+            "description": "Operator of that number, given with `phone`. Default: the one on the refund."
+          }
+        }
       },
       "MarkRefundPaidDto": {
         "type": "object",
