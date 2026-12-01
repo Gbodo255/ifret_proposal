@@ -2,7 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 
-import '../api/dto.dart' show QuoteDto;
+import '../api/dto.dart' show AvailableMissionDto, DriverMissionDto, DriverMissionSummaryDto, MissionPlace, MissionStatus, QuoteDto;
 
 enum Role { chargeur, transporteur }
 
@@ -153,6 +153,30 @@ enum CourseStatus {
   bool get active => index <= arrived.index;
 }
 
+/// Étape affichée au chargeur pour un statut du serveur.
+extension MissionStatusView on MissionStatus {
+  CourseStatus get courseStatus => switch (this) {
+        MissionStatus.pendingDeposit || MissionStatus.searching || MissionStatus.awaitingDecision || MissionStatus.unknown => CourseStatus.searching,
+        MissionStatus.accepted || MissionStatus.toPickup || MissionStatus.atPickup || MissionStatus.inTransit => CourseStatus.enRoute,
+        MissionStatus.atDestination || MissionStatus.balancePaid => CourseStatus.arrived,
+        MissionStatus.delivered || MissionStatus.closed || MissionStatus.disputed => CourseStatus.delivered,
+        MissionStatus.cancelled || MissionStatus.expired => CourseStatus.cancelled,
+      };
+
+  /// Étape de l'écran de mission du transporteur.
+  MissionStep get missionStep => switch (this) {
+        MissionStatus.pendingDeposit || MissionStatus.searching || MissionStatus.awaitingDecision || MissionStatus.unknown => MissionStep.offered,
+        MissionStatus.accepted || MissionStatus.toPickup || MissionStatus.atPickup => MissionStep.loading,
+        MissionStatus.inTransit || MissionStatus.atDestination => MissionStep.arrived,
+        MissionStatus.balancePaid => MissionStep.paid,
+        MissionStatus.delivered || MissionStatus.closed || MissionStatus.disputed => MissionStep.delivered,
+        MissionStatus.cancelled || MissionStatus.expired => MissionStep.declined,
+      };
+}
+
+/// Lieu d'une course du serveur, pour la carte et les adresses.
+Place placeOf(MissionPlace p) => Place(p.address, p.details ?? '', p.location.lat, p.location.lng);
+
 class Course {
   Course({
     required this.ref,
@@ -169,7 +193,41 @@ class Course {
     this.recipient = 'Aïcha Bio',
     this.operator = 'mtn',
     this.code = '4729',
+    this.id,
+    this.serverStatus,
+    this.quoteId,
+    this.depositAmount,
+    this.outstandingAmount = 0,
+    this.deliveryCode,
   });
+
+  /// Course vide, montrée quand il n'y en a aucune (compte neuf) au lieu de planter.
+  factory Course.empty() => Course(ref: '', from: Mock.cotonou, to: Mock.cotonou, date: '', price: 0, vehicle: Vehicle.van, cargo: '');
+
+  /// Identifiant serveur ; nul en démonstration.
+  final String? id;
+
+  /// Statut exact du serveur ([status] en est la version affichée) ; nul en démonstration.
+  MissionStatus? serverStatus;
+
+  /// Devis d'origine.
+  final String? quoteId;
+
+  /// Acompte fixé par le serveur ; à défaut, la moitié du prix (démonstration).
+  int? depositAmount;
+
+  /// Reste dû après une réclamation : bloque toute nouvelle commande tant qu'il est > 0.
+  int outstandingAmount;
+
+  /// Code de livraison donné par le serveur (de IN_TRANSIT au paiement du solde).
+  String? deliveryCode;
+
+  /// Dernière position connue du camion, et estimation d'arrivée.
+  Place? truck;
+  DateTime? etaAt;
+  int? etaSeconds;
+  int? remainingM;
+
   final String ref;
   final Place from;
   final Place to;
@@ -190,7 +248,7 @@ class Course {
   final String code;
   int? rating;
 
-  int get deposit => price ~/ 2;
+  int get deposit => depositAmount ?? price ~/ 2;
   int get total => price + adjustment;
   int get balance => total - deposit;
   String get route => '${from.city} → ${to.city}';
@@ -242,7 +300,86 @@ class Notif {
 }
 
 /// Mission proposée au transporteur, puis suivie jusqu'à la livraison.
+/// En mode serveur, l'étape vient du statut de la [Mission] (`MissionStatus.missionStep`).
 enum MissionStep { offered, declined, loading, arrived, paid, delivered }
+
+/// Mission du transporteur en mode serveur : offre reçue, puis mission acceptée.
+class Mission {
+  Mission({
+    required this.id,
+    required this.reference,
+    required this.from,
+    required this.to,
+    required this.status,
+    required this.earnings,
+    this.scheduledAt,
+    this.vehicleCode,
+    this.dispatchId,
+    this.offerExpiresAt,
+    this.detail,
+  });
+
+  /// Offre reçue (`dispatch:request`, `GET /driver/dispatches`).
+  factory Mission.fromOffer(AvailableMissionDto o) => Mission(
+        id: o.missionId,
+        reference: o.reference,
+        from: placeOf(o.pickup),
+        to: placeOf(o.dropoff),
+        status: MissionStatus.searching,
+        earnings: o.driverPayoutAmount,
+        scheduledAt: o.scheduledAt,
+        vehicleCode: o.vehicleCategory.code,
+        dispatchId: o.dispatchId,
+        offerExpiresAt: o.expiresAt,
+      );
+
+  /// Ligne de la liste des missions (adresses seules, sans coordonnées).
+  factory Mission.fromSummary(DriverMissionSummaryDto m) => Mission(
+        id: m.id,
+        reference: m.reference,
+        from: Place(m.pickupAddress, '', 0, 0),
+        to: Place(m.dropoffAddress, '', 0, 0),
+        status: m.status,
+        earnings: m.driverPayoutAmount + m.adjustmentsAmount,
+        scheduledAt: m.scheduledAt,
+        vehicleCode: m.vehicleCategory.code,
+      );
+
+  /// Mission complète (`GET /driver/missions/:id`).
+  factory Mission.fromDetail(DriverMissionDto m) => Mission(
+        id: m.id,
+        reference: m.reference,
+        from: placeOf(m.pickup),
+        to: placeOf(m.dropoff),
+        status: m.status,
+        earnings: m.earnings,
+        scheduledAt: m.scheduledAt,
+        vehicleCode: m.vehicleCategory.code,
+        detail: m,
+      );
+
+  final String id;
+  final String reference;
+  final Place from;
+  final Place to;
+  MissionStatus status;
+
+  /// Ce que touche le transporteur (FCFA).
+  int earnings;
+  final DateTime? scheduledAt;
+  final String? vehicleCode;
+
+  /// Offre en attente de réponse : identifiant à accepter ou refuser, et fin de l'offre.
+  final String? dispatchId;
+  final DateTime? offerExpiresAt;
+
+  /// Détail complet, une fois chargé.
+  DriverMissionDto? detail;
+
+  MissionStep get step => status.missionStep;
+  bool get isOffer => dispatchId != null && status == MissionStatus.searching;
+  String get route => '${from.city} → ${to.city}';
+}
 
 class Payout {
   const Payout(this.route, this.detail, this.amount, this.state);

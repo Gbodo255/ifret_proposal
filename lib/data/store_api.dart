@@ -35,6 +35,7 @@ extension AppStoreApi on AppStore {
     try {
       _applyMe(await _api.me());
       await refresh();
+      _startSession();
       return homeRoute;
     } on ApiException catch (e) {
       if (!e.isNetwork) await _api.client.clearTokens();
@@ -71,12 +72,14 @@ extension AppStoreApi on AppStore {
       password: password,
     ));
     await refresh();
+    _startSession();
     return homeRoute;
   }
 
   Future<String> login(String digits, String password) async {
     _applyMe(await _api.login(intlPhone(digits), password));
     await refresh();
+    _startSession();
     return homeRoute;
   }
 
@@ -91,6 +94,7 @@ extension AppStoreApi on AppStore {
 
   Future<void> signOut() async {
     if (!live) return;
+    await _commsSignOut();
     await _api.logout();
     update(_clearAccount);
   }
@@ -113,7 +117,35 @@ extension AppStoreApi on AppStore {
       loadNotifications(),
       _loadAccounts(role),
       if (role == Role.chargeur) _loadAddresses() else loadCarrier(),
+      _refreshComms(),
     ]);
+    if (role == Role.chargeur) {
+      await _refreshShipper();
+    } else if (carrierStatus == 'ACTIVE') {
+      await _refreshCarrier();
+    }
+  }
+
+  /// Session ouverte : connexion au temps réel et abonnements de chaque domaine.
+  /// Après une coupure, la reconnexion recharge tout, des événements ayant pu être manqués.
+  void _startSession() {
+    final rt = realtime;
+    if (rt == null) return;
+    _stopListening();
+    var first = true;
+    _subscriptions.addAll([
+      rt.connectedChanges.listen((connected) {
+        if (!connected) return;
+        if (first) {
+          first = false;
+        } else {
+          refresh().catchError((Object _) {});
+        }
+      }),
+      ..._commsListeners(rt),
+      if (role == Role.chargeur) ..._shipperListeners(rt) else ..._carrierListeners(rt),
+    ]);
+    rt.connect();
   }
 
   Future<void> _loadCatalog() async {
@@ -423,8 +455,26 @@ extension AppStoreApi on AppStore {
 }
 
 extension on AppStore {
+  void _stopListening() {
+    for (final s in _subscriptions) {
+      s.cancel();
+    }
+    _subscriptions.clear();
+  }
+
   /// Oublie le compte : en mode serveur, rien de la démonstration ne doit apparaître comme à soi.
   void _clearAccount() {
+    _stopListening();
+    realtime?.disconnect();
+    courses.clear();
+    conversations.clear();
+    payouts.clear();
+    mission = MissionStep.offered;
+    online = false;
+    shipperRating = null;
+    shipping.clear();
+    driving.clear();
+    comms.clear();
     for (final p in [chargeur, transporteur]) {
       p
         ..name = ''

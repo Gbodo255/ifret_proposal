@@ -5,6 +5,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'api/backend.dart';
 import 'api/config.dart';
 import 'api/phone_auth.dart';
+import 'api/realtime.dart';
 import 'data/store.dart';
 import 'routes.dart';
 import 'screens/auth.dart';
@@ -24,7 +25,7 @@ import 'theme/tokens.dart';
 import 'widgets/extras.dart';
 
 class IfretApp extends StatefulWidget {
-  const IfretApp({super.key, this.backend, this.phoneAuth});
+  const IfretApp({super.key, this.backend, this.phoneAuth, this.realtime});
 
   /// Serveur à utiliser ; par défaut celui de `DATA_SOURCE=api`, sinon la démonstration.
   final Backend? backend;
@@ -32,12 +33,18 @@ class IfretApp extends StatefulWidget {
   /// Vérification du numéro ; par défaut Firebase (voir [PhoneAuth.fromConfig]).
   final PhoneAuth? phoneAuth;
 
+  /// Temps réel ; par défaut Socket.IO vers le serveur, sauf en test (aucune connexion réseau).
+  final Realtime? realtime;
+
   @override
   State<IfretApp> createState() => _IfretAppState();
 }
 
 class _IfretAppState extends State<IfretApp> {
-  late final _store = AppStore(api: widget.backend ?? (ApiConfig.enabled ? Backend.fromConfig() : null), phoneAuth: widget.phoneAuth);
+  late final _store = () {
+    final api = widget.backend ?? (ApiConfig.enabled ? Backend.fromConfig() : null);
+    return AppStore(api: api, phoneAuth: widget.phoneAuth, realtime: widget.realtime ?? (api == null || inTest ? null : SocketRealtime(api.client)));
+  }();
   final _net = NetMonitor();
   final _navigator = GlobalKey<NavigatorState>();
 

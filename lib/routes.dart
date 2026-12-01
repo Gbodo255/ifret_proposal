@@ -47,6 +47,22 @@ abstract final class R {
   static const cNotifications = '/chargeur/notifications';
   static const cAide = '/chargeur/aide';
 
+  // Mode serveur (lots 4 à 11), écrans branchés par les agents chargeur et transversal.
+  /// Détail d'une course (argument : identifiant serveur).
+  static const cCourse = '/chargeur/course';
+  /// Blocage : un montant reste dû sur une course passée (409 OUTSTANDING_BALANCE).
+  static const cMontantDu = '/chargeur/montant-du';
+  /// Paiement en cours : widget KKiaPay puis attente de la confirmation du serveur.
+  static const cPaiementEnCours = '/chargeur/paiement-en-cours';
+  /// Saisie du code court (ou scan du QR) du transporteur pour payer le solde sur place.
+  static const cSoldeCode = '/chargeur/solde-code';
+  /// Ajustement déclaré par le transporteur : accepter ou refuser.
+  static const cAjustement = '/chargeur/ajustement';
+  /// Réclamation sur une course livrée (48 h).
+  static const cReclamation = '/chargeur/reclamation';
+  /// Mes signalements et leur suivi.
+  static const cSignalements = '/chargeur/signalements';
+
   static const t = '/transporteur';
   static const tVehicule = '/inscription-vehicule';
   static const tDossier = '/inscription-dossier';
@@ -60,6 +76,28 @@ abstract final class R {
   static const tParametres = '/transporteur/parametres';
   static const tNotifications = '/transporteur/notifications';
   static const tAide = '/transporteur/aide';
+
+  // Mode serveur (lots 4 à 11), écrans branchés par les agents transporteur et transversal.
+  /// Offres reçues, à accepter ou refuser.
+  static const tOffres = '/transporteur/offres';
+  /// QR et code court du solde à montrer au chargeur.
+  static const tSoldeQr = '/transporteur/solde-qr';
+  /// Déclaration d'un ajustement (surpoids, attente, colis en plus).
+  static const tAjustement = '/transporteur/ajustement';
+  /// Annulation d'une mission acceptée.
+  static const tAnnulation = '/transporteur/annulation';
+  /// Demande de retrait des gains.
+  static const tRetrait = '/transporteur/retrait';
+  /// Relevé des gains et des retraits.
+  static const tReleve = '/transporteur/releve';
+  /// Réclamation sur une mission livrée (48 h).
+  static const tReclamation = '/transporteur/reclamation';
+  /// Mes signalements et leur suivi.
+  static const tSignalements = '/transporteur/signalements';
+
+  // Communs, mode serveur.
+  /// Conditions d'utilisation et politique de confidentialité en vigueur.
+  static const legal = '/documents-legaux';
 }
 
 extension Nav on BuildContext {

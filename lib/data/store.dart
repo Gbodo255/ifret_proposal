@@ -7,12 +7,16 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../api/backend.dart';
 import '../api/phone_auth.dart';
+import '../api/realtime.dart';
 import '../routes.dart';
 import 'models.dart';
 
 export 'models.dart';
 
 part 'store_api.dart';
+part 'store_carrier.dart';
+part 'store_comms.dart';
+part 'store_shipper.dart';
 
 /// Délai d'une action qui passerait par le serveur (paiement, envoi) : assez long
 /// pour montrer l'état de chargement, assez court pour ne pas faire attendre.
@@ -26,11 +30,13 @@ String _hhmm([DateTime? d]) {
 /// État de l'application.
 ///
 /// Sans [api] (mode démonstration), tout vit en mémoire le temps de la session.
-/// Avec [api], le compte, les adresses, les comptes Mobile Money, les notifications, le prix
-/// des demandes et le dossier transporteur viennent du serveur (voir `store_api.dart`) ;
-/// courses, missions, paiements et messagerie restent simulés en attendant leurs lots.
+/// Avec [api], tout vient du serveur : le compte, les adresses, les comptes Mobile Money, le
+/// prix et le dossier transporteur (`store_api.dart`), puis, par domaine, les courses et
+/// paiements du chargeur (`store_shipper.dart`), la conduite, les missions et les gains du
+/// transporteur (`store_carrier.dart`), la messagerie, les notifications, le push et les
+/// signalements (`store_comms.dart`). [realtime] pousse les changements pendant la session.
 class AppStore extends ChangeNotifier {
-  AppStore({this.api, PhoneAuth? phoneAuth}) : _phoneAuth = phoneAuth {
+  AppStore({this.api, this._phoneAuth, this.realtime}) {
     api?.client.onSessionExpired = () {
       _clearAccount();
       onSignedOut?.call();
@@ -40,6 +46,17 @@ class AppStore extends ChangeNotifier {
 
   final Backend? api;
   bool get live => api != null;
+
+  /// Événements du serveur (Socket.IO) ; nul en démonstration et dans la plupart des tests.
+  final Realtime? realtime;
+
+  /// Abonnements au temps réel de la session, coupés à la déconnexion.
+  final _subscriptions = <StreamSubscription<Object?>>[];
+
+  /// État venu du serveur, un objet par domaine (voir les fichiers `store_*.dart`).
+  final shipping = ShipperState();
+  final driving = CarrierState();
+  final comms = CommsState();
 
   PhoneAuth? _phoneAuth;
 
@@ -94,7 +111,10 @@ class AppStore extends ChangeNotifier {
 
   /// Course en cours la plus récente, s'il y en a une.
   Course? get activeCourse => courses.where((c) => c.status.active).firstOrNull;
-  Course course(String? ref) => courses.where((c) => c.ref == ref).firstOrNull ?? activeCourse ?? courses.first;
+  /// Course [ref] (référence ou identifiant serveur), sinon la course en cours, sinon la plus récente.
+  /// Sans aucune course (compte neuf en mode serveur) : une course vide, pour ne pas planter.
+  Course course(String? ref) =>
+      courses.where((c) => c.ref == ref || (c.id != null && c.id == ref)).firstOrNull ?? activeCourse ?? courses.firstOrNull ?? Course.empty();
 
   /// Nouvelle demande : part de l'adresse de chargement par défaut, livraison à choisir.
   void newDraft() => update(() => draft = Draft(pickup: addresses.where((a) => a.kind == AddressKind.pickup && a.isDefault).firstOrNull?.place ?? here));
