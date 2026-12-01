@@ -338,6 +338,27 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('paiement refusé : réessayer ouvre une nouvelle tentative (nouvelle clé)', (tester) async {
+    var n = 0;
+    final server = _server(() => _mission(status: 'AT_DESTINATION', balanceAmount: 50000))
+      ..on('POST', 'missions/mi1/payments', (r, m) => _payment(id: 'p${++n}', purpose: 'BALANCE'))
+      ..on('POST', r'payments/p\d/check', (r, m) => _payment(id: 'p$n', purpose: 'BALANCE', status: 'PROCESSING'))
+      ..on('GET', r'payments/p\d', (r, m) => _payment(id: 'p$n', purpose: 'BALANCE', status: 'PROCESSING'));
+    final (_, rt, _) = await _open(tester, server, route: R.cSolde, args: 'mi1');
+    await _tap(tester, 'Payer ${money(50000)}');
+    rt.emit(RealtimeEvent.paymentStatus, {'paymentId': 'p1', 'missionId': 'mi1', 'reference': 'PAY-1', 'purpose': 'BALANCE', 'status': 'FAILED', 'amount': 50000, 'failureReason': 'solde insuffisant'});
+    await _wait(tester);
+    expect(find.text('Paiement refusé'), findsOneWidget);
+    expect(find.textContaining('solde insuffisant'), findsOneWidget);
+
+    await _tap(tester, 'Réessayer');
+    final keys = [for (final r in server.requests.where((r) => r.url.path.endsWith('missions/mi1/payments'))) r.headers['idempotency-key']];
+    expect(keys, hasLength(2));
+    expect(keys.toSet(), hasLength(2));
+    expect(find.text('Valide le paiement'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('relais ILT : annulation gratuite après l’aperçu du serveur', (tester) async {
     final server = _server(() => _mission(status: 'AWAITING_DECISION'))
       ..on('GET', 'missions/mi1/cancellation-preview', (r, m) => {'status': 'AWAITING_DECISION', 'cancellable': true, 'free': true, 'depositPaid': 50000, 'retainedAmount': 0, 'refundAmount': 50000})

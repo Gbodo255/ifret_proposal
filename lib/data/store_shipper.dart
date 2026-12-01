@@ -267,7 +267,8 @@ extension StoreShipper on AppStore {
   /// Recharge une course complète et la rend. En démonstration : la course en mémoire.
   Future<Course> loadCourse(String ref) async {
     if (!live) return course(ref);
-    final id = course(ref).id ?? ref;
+    // Pas course(ref) : elle retombe sur la course en cours quand la référence est inconnue.
+    final id = courses.where((c) => c.id == ref || c.ref == ref).firstOrNull?.id ?? ref;
     final m = await _shipperApi.mission(id);
     late Course loaded;
     update(() {
