@@ -95,9 +95,10 @@ class _MissionFollowerState extends State<MissionFollower> {
 
   @override
   Widget build(BuildContext context) {
-    final course = context.store.course(widget.courseRef);
-    final status = course.serverStatus;
-    if (!_left && status != null && widget.leave(status)) {
+    // Jamais une autre course que celle suivie : sans elle (pas encore chargée), on ne bouge pas.
+    final course = context.store.courseExact(widget.courseRef);
+    final status = course?.serverStatus;
+    if (course != null && !_left && status != null && widget.leave(status)) {
       _left = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) Navigator.pushReplacementNamed(context, liveCourseRoute(status), arguments: course.id ?? course.ref);
@@ -264,7 +265,8 @@ class LiveSoldeScreen extends StatelessWidget {
     final pending = store.pendingAdjustments(course);
     final account = store.accountOf(Role.chargeur);
     final carrier = course.carrier.isEmpty ? 'Le transporteur' : course.carrier.split(' ').first;
-    final due = s == MissionStatus.atDestination && pending.isEmpty;
+    // Payer exige la course exacte (chargée par MissionFollower), pas celle du repli de course().
+    final due = store.courseExact(courseRef) != null && s == MissionStatus.atDestination && pending.isEmpty;
     final counted = [...?detail?.adjustments.where((a) => a.status.counts || a.status.pending)];
     return MissionFollower(
       courseRef: courseRef,

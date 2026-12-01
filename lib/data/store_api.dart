@@ -339,6 +339,12 @@ extension AppStoreApi on AppStore {
   /// En démonstration, le prix reste calculé sur place.
   Future<void> priceDraft({String? promoCode}) async {
     if (!live) return;
+    // Demande rechiffrée depuis l'écran (modifiée) : la course déjà créée ne lui correspond plus.
+    draft.missionId = null;
+    await _priceDraft(promoCode: promoCode);
+  }
+
+  Future<void> _priceDraft({String? promoCode}) async {
     await _loadCatalog();
     final d = draft;
     final goods = goodsCategories.where((g) => g.code == goodsCodes[d.category]).firstOrNull;

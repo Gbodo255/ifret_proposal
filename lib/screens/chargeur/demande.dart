@@ -740,7 +740,8 @@ class RechercheScreen extends StatelessWidget {
     final course = store.course(courseRef);
     // Mode serveur : l'étape vient du serveur (temps réel), plus de bouton d'aperçu.
     final s = store.live ? course.serverStatus : null;
-    final unpaid = s == MissionStatus.pendingDeposit;
+    // L'acompte se paie sur la course exacte, jamais sur celle du repli de course().
+    final unpaid = s == MissionStatus.pendingDeposit && store.courseExact(courseRef) != null;
     final relay = s == MissionStatus.awaitingDecision;
     final over = s == MissionStatus.cancelled || s == MissionStatus.expired;
     Widget ring(double phase) => Loop(

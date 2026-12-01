@@ -117,6 +117,9 @@ class Draft {
 
   /// Prix calculé par le serveur pour cette demande. Nul en démonstration, ou à recalculer.
   QuoteDto? quote;
+
+  /// Course déjà créée pour cette demande (en attente de l'acompte) : un nouvel essai la reprend.
+  String? missionId;
   String promoCode = '';
 
   Place get to => dropoff ?? Mock.arzeke;

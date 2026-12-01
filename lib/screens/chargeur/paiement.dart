@@ -42,6 +42,9 @@ class _PaiementEnCoursScreenState extends State<PaiementEnCoursScreen> {
   bool _starting = false;
   Timer? _poll;
 
+  /// Widget KKiaPay fermé sans payer : le paiement reste ouvert côté serveur.
+  bool _closed = false;
+
   PayRequest get _r => widget.request;
 
   @override
@@ -62,23 +65,53 @@ class _PaiementEnCoursScreenState extends State<PaiementEnCoursScreen> {
     setState(() {
       _starting = true;
       _error = null;
+      _closed = false;
     });
     try {
+      // Un paiement déjà en cours ou déjà confirmé (409) est rendu tel quel : on le suit.
       final p = await store.startPayment(_r, _key);
       if (!mounted) return;
       setState(() => _payment = p);
-      if (p.widget != null) {
-        final tx = await openKkiapay(context, p.widget!, reason: '${_r.label} i-fret');
-        if (!mounted) return;
-        try {
-          await store.checkPayment(p.id, transactionId: tx);
-        } on ApiException {
-          // KKiaPay indisponible : le serveur saura par le webhook, on relit le paiement plus tard.
-        }
-      }
+      if (p.widget != null) await _openWidget(p);
       _watch(p.id);
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e);
+    } finally {
+      if (mounted) setState(() => _starting = false);
+    }
+  }
+
+  /// Ouvre le widget KKiaPay ; fermé sans payer, l'écran propose de le rouvrir ou de changer de moyen.
+  Future<void> _openWidget(PaymentDto p) async {
+    final store = context.store;
+    final tx = await openKkiapay(context, p.widget!, reason: '${_r.label} i-fret');
+    if (!mounted) return;
+    setState(() => _closed = tx == null);
+    try {
+      await store.checkPayment(p.id, transactionId: tx);
+    } on ApiException {
+      // KKiaPay indisponible : le serveur saura par le webhook, on relit le paiement plus tard.
+    }
+  }
+
+  /// Rouvre le même paiement tant que le serveur rend son widget (pas encore envoyé à KKiaPay) ;
+  /// sinon il avance déjà, ou il est fini, et l'écran le montre.
+  Future<void> _reopen() async {
+    final id = _payment?.id;
+    if (id == null) return _start(fresh: true);
+    final store = context.store;
+    setState(() => _starting = true);
+    try {
+      final p = await store.refreshPayment(id);
+      if (!mounted) return;
+      setState(() {
+        _payment = p;
+        _closed = false;
+      });
+      if (p.widget != null) await _openWidget(p);
+      _watch(p.id);
+    } on ApiException catch (e) {
+      if (mounted) toast(context, e.userMessage);
     } finally {
       if (mounted) setState(() => _starting = false);
     }
@@ -126,9 +159,12 @@ class _PaiementEnCoursScreenState extends State<PaiementEnCoursScreen> {
       PaymentStatus.failed => (LucideIcons.circleX, 'Paiement refusé', failure == null ? 'Le débit n’a pas été validé. Aucun montant n’a été prélevé.' : 'Motif : $failure. Aucun montant n’a été prélevé.'),
       PaymentStatus.expired => (LucideIcons.clock, 'Paiement expiré', 'Le délai de validation est passé. Tu peux réessayer.'),
       PaymentStatus.toReconcile => (LucideIcons.searchCheck, 'Vérification par ILT', 'Ton paiement doit être vérifié par l’équipe ILT. Tu es prévenu dès que c’est fait.'),
+      _ when _closed => (LucideIcons.circlePause, 'Paiement non terminé', 'Tu as fermé la fenêtre de paiement sans valider. Rouvre-la pour payer ${money(_r.amount)}, ou choisis un autre moyen de paiement.'),
       _ => (LucideIcons.smartphone, 'Valide le paiement', 'Confirme le débit de ${money(_r.amount)} sur ton téléphone ($operator, +229 ${formatPhone(_r.phone)}). On attend la confirmation de KKiaPay.'),
     };
-    final waiting = _error == null && (status == null || !status.isFinal) && status != PaymentStatus.toReconcile;
+    final open = _error == null && (status == null || !status.isFinal) && status != PaymentStatus.toReconcile;
+    final waiting = open && !_closed;
+    final closed = open && _closed;
     final failed = _error != null || status == PaymentStatus.failed || status == PaymentStatus.expired;
 
     return PopScope(
@@ -142,6 +178,10 @@ class _PaiementEnCoursScreenState extends State<PaiementEnCoursScreen> {
             Cta('Continuer', onTap: _continue)
           else if (failed) ...[
             Cta('Réessayer', icon: LucideIcons.rotateCw, busy: _starting, onTap: () => _start(fresh: _error == null || !_error!.isNetwork)),
+            LinkBtn('Changer de moyen de paiement', onTap: () => Navigator.maybePop(context)),
+          ] else if (closed) ...[
+            Cta('Rouvrir le paiement', icon: LucideIcons.rotateCw, busy: _starting, onTap: _reopen),
+            // Nouvelle tentative (nouvelle clé) : le serveur remplace le paiement resté ouvert.
             LinkBtn('Changer de moyen de paiement', onTap: () => Navigator.maybePop(context)),
           ] else if (status == PaymentStatus.toReconcile)
             Cta('Retour à l’accueil', tone: CtaTone.outline, onTap: () => context.home(Role.chargeur))
@@ -297,11 +337,37 @@ class SoldeCodeScreen extends StatefulWidget {
 class _SoldeCodeScreenState extends State<SoldeCodeScreen> {
   String _code = '';
   bool _tried = false;
+  String? _loadError;
+
+  @override
+  void initState() {
+    super.initState();
+    // Mode serveur : la course à payer est chargée par son identifiant si elle n'est pas connue.
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final store = context.store;
+      final ref = widget.courseRef;
+      if (!mounted || !store.live || store.courseExact(ref) != null) return;
+      if (ref == null) return setState(() => _loadError = 'Aucune course à payer.');
+      try {
+        await store.loadCourse(ref);
+      } on ApiException catch (e) {
+        if (mounted) setState(() => _loadError = e.userMessage);
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     final store = context.store;
-    final course = store.course(widget.courseRef);
+    // Jamais le repli de course() pour un paiement : la course exacte, ou rien.
+    final course = store.live ? store.courseExact(widget.courseRef) : store.course(widget.courseRef);
+    if (course == null) {
+      return Screen(
+        top: const TopBar('Code du transporteur'),
+        foot: [if (_loadError != null) Cta('Retour', tone: CtaTone.outline, onTap: () => Navigator.maybePop(context))],
+        children: [_loadError == null ? const SkeletonList(rows: 3) : EmptyCard(LucideIcons.circleAlert, 'Course introuvable', _loadError!)],
+      );
+    }
     final account = store.accountOf(Role.chargeur);
     final error = _code.trim().length < 4 ? 'Saisis le code affiché sur le téléphone du transporteur.' : null;
     return Screen(
