@@ -107,6 +107,7 @@ extension AppStoreApi on AppStore {
           ..email = me.email ?? ''
           ..company = me.companyName ?? '';
         carrierStatus = me.carrierStatus;
+        comms.userId = me.id;
       });
 
   /// Recharge ce que le serveur connaît du compte connecté.
@@ -234,26 +235,11 @@ extension AppStoreApi on AppStore {
 
   // ───────────── Notifications ─────────────
 
+  /// Notifications du serveur, avec l'icône et l'écran de chaque événement (`notifTarget`)
+  /// et le compteur de non-lues (`meta.unread`).
   Future<void> loadNotifications() async {
     if (!live) return;
-    final items = await _api.notifications();
-    final now = DateTime.now();
-    String hhmm(DateTime d) => '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
-    update(() => notifsOf(role)
-      ..clear()
-      ..addAll([
-        for (final n in items)
-          Notif(
-            DateUtils.isSameDay(n.createdAt, now) ? 'Aujourd’hui' : 'Plus tôt',
-            LucideIcons.bell,
-            n.title,
-            n.body,
-            DateUtils.isSameDay(n.createdAt, now) ? hhmm(n.createdAt) : '${n.createdAt.day} ${_months[n.createdAt.month - 1]}',
-            role == Role.chargeur ? R.c : R.t,
-            unread: !n.read,
-            id: n.id,
-          ),
-      ]));
+    _applyNotifications(await _api.notificationsPage());
   }
 
   /// Marque lues [notifs], ou toutes celles du rôle.
@@ -264,6 +250,8 @@ extension AppStoreApi on AppStore {
       for (final n in targets) {
         n.unread = false;
       }
+      final count = comms.unreadNotifications;
+      if (count != null) comms.unreadNotifications = notifs == null ? 0 : (count - targets.length).clamp(0, count);
     });
     if (!live) return;
     try {

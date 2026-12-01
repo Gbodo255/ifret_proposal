@@ -13,6 +13,7 @@ import 'screens/chargeur/course.dart';
 import 'screens/chargeur/demande.dart';
 import 'screens/chargeur/home.dart';
 import 'screens/chat.dart';
+import 'screens/chat_entry.dart';
 import 'screens/location_gate.dart';
 import 'screens/onboarding.dart';
 import 'screens/shared.dart';
@@ -21,11 +22,12 @@ import 'screens/transporteur/home.dart';
 import 'screens/transporteur/inscription.dart';
 import 'screens/transporteur/mission.dart';
 import 'services/device.dart';
+import 'services/push.dart';
 import 'theme/tokens.dart';
 import 'widgets/extras.dart';
 
 class IfretApp extends StatefulWidget {
-  const IfretApp({super.key, this.backend, this.phoneAuth, this.realtime});
+  const IfretApp({super.key, this.backend, this.phoneAuth, this.realtime, this.push});
 
   /// Serveur à utiliser ; par défaut celui de `DATA_SOURCE=api`, sinon la démonstration.
   final Backend? backend;
@@ -35,6 +37,10 @@ class IfretApp extends StatefulWidget {
 
   /// Temps réel ; par défaut Socket.IO vers le serveur, sauf en test (aucune connexion réseau).
   final Realtime? realtime;
+
+  /// Notifications push ; par défaut Firebase en mode serveur sur téléphone, aucune en
+  /// démonstration et en test.
+  final PushService? push;
 
   @override
   State<IfretApp> createState() => _IfretAppState();
@@ -47,6 +53,7 @@ class _IfretAppState extends State<IfretApp> {
   }();
   final _net = NetMonitor();
   final _navigator = GlobalKey<NavigatorState>();
+  final _messenger = GlobalKey<ScaffoldMessengerState>();
 
   @override
   void initState() {
@@ -54,6 +61,30 @@ class _IfretAppState extends State<IfretApp> {
     _net.start();
     // Session expirée ou révoquée : retour au choix du compte.
     _store.onSignedOut = () => _navigator.currentState?.pushNamedAndRemoveUntil(R.compte, (_) => false);
+    _store.comms
+      ..push = widget.push ?? (_store.live && !inTest && PhoneAuth.firebaseReady ? FirebasePush() : null)
+      ..onForegroundPush = _banner
+      ..onOpenPush = _openPush;
+  }
+
+  void _openPush(PushMessage m) {
+    final context = _navigator.currentContext;
+    if (context != null) openPush(context, m);
+  }
+
+  /// Notification reçue app ouverte : bandeau en bas d'écran, « Voir » ouvre son écran.
+  void _banner(PushMessage m) {
+    final text = [m.title, m.body].whereType<String>().where((s) => s.isNotEmpty).join(' · ');
+    if (text.isEmpty) return;
+    _messenger.currentState
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text, maxLines: 3), duration: const Duration(seconds: 5), action: SnackBarAction(label: 'Voir', onPressed: () => _openPush(m))));
+  }
+
+  /// L'accueil d'un rôle s'affiche : on ouvre la notification qui a lancé l'app, s'il y en a une.
+  void _onHome() {
+    final m = _store.takePendingPush();
+    if (m != null) WidgetsBinding.instance.addPostFrameCallback((_) => _openPush(m));
   }
 
   @override
@@ -67,6 +98,8 @@ class _IfretAppState extends State<IfretApp> {
         store: _store,
         child: MaterialApp(
           navigatorKey: _navigator,
+          scaffoldMessengerKey: _messenger,
+          navigatorObservers: [_HomeObserver(_onHome)],
           title: 'i-fret',
           debugShowCheckedModeBanner: false,
           theme: ifretTheme(),
@@ -122,6 +155,7 @@ class _IfretAppState extends State<IfretApp> {
             R.cAdresses: (_) => const AdressesScreen(),
             R.cAdresse: (context) => AdresseScreen(address: context.arg<SavedAddress>()),
             R.cSignalement: (_) => const SignalementScreen(Role.chargeur),
+            R.cSignalements: (_) => const SignalementsScreen(Role.chargeur),
             R.cParametres: (_) => const ParametresScreen(Role.chargeur),
             R.cNotifications: (_) => const NotificationsScreen(Role.chargeur),
             R.cAide: (_) => const AideScreen(Role.chargeur),
@@ -136,10 +170,34 @@ class _IfretAppState extends State<IfretApp> {
             R.tLivraison: (_) => const TLivraisonScreen(),
             R.tNotation: (_) => const NotationScreen(Role.transporteur),
             R.tSignalement: (_) => const SignalementScreen(Role.transporteur),
+            R.tSignalements: (_) => const SignalementsScreen(Role.transporteur),
+            R.legal: (_) => const LegalScreen(),
             R.tParametres: (_) => const ParametresScreen(Role.transporteur),
             R.tNotifications: (_) => const NotificationsScreen(Role.transporteur),
             R.tAide: (_) => const AideScreen(Role.transporteur),
           },
+          // Écran pas encore branché (ex. cible d'une notification d'un nouveau type) : l'accueil du rôle.
+          onUnknownRoute: (settings) => MaterialPageRoute(
+            settings: RouteSettings(name: settings.name),
+            builder: (context) => context.store.role == Role.chargeur ? const ChargeurShell() : const TransporteurShell(),
+          ),
         ),
       );
+}
+
+/// Prévient quand l'accueil d'un rôle ([R.c] ou [R.t]) devient l'écran affiché.
+class _HomeObserver extends NavigatorObserver {
+  _HomeObserver(this.onHome);
+  final VoidCallback onHome;
+
+  void _check(Route<dynamic>? route) {
+    final name = route?.settings.name;
+    if (name == R.c || name == R.t) onHome();
+  }
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) => _check(route);
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) => _check(newRoute);
 }

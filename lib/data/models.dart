@@ -286,10 +286,16 @@ class Conversation {
 }
 
 class Notif {
-  Notif(this.day, this.icon, this.title, this.text, this.time, this.route, {this.unread = false, this.id});
+  Notif(this.day, this.icon, this.title, this.text, this.time, this.route, {this.unread = false, this.id, this.args, this.event});
 
   /// Identifiant côté serveur ; nul en démonstration.
   final String? id;
+
+  /// Argument de [route] (identifiant de la course, onglet de l'accueil…), s'il y en a un.
+  final Object? args;
+
+  /// Clé de l'événement côté serveur (`mission.driver_found`…) ; nulle en démonstration.
+  final String? event;
   final String day;
   final IconData icon;
   final String title;

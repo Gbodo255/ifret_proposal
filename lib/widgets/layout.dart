@@ -271,7 +271,7 @@ typedef NavItem = (IconData icon, String label);
 /// Coque à onglets : barre basse avec bouton central sur téléphone,
 /// rail latéral sur grand écran.
 class RoleShell extends StatelessWidget {
-  const RoleShell({super.key, required this.index, required this.onIndex, required this.items, required this.centerIcon, required this.centerLabel, required this.onCenter, this.centerOn = true, required this.pages});
+  const RoleShell({super.key, required this.index, required this.onIndex, required this.items, required this.centerIcon, required this.centerLabel, required this.onCenter, this.centerOn = true, required this.pages, this.badges = const []});
   final int index;
   final ValueChanged<int> onIndex;
 
@@ -284,6 +284,15 @@ class RoleShell extends StatelessWidget {
   /// Bouton central actif (jaune) ou éteint (gris).
   final bool centerOn;
   final List<Widget> pages;
+
+  /// Pastille sur l'icône de chaque entrée (messages non lus) ; 0 ou absente : rien.
+  final List<int> badges;
+
+  Widget _icon(int i, IconData icon, Color color) {
+    final count = i < badges.length ? badges[i] : 0;
+    final glyph = Icon(icon, size: 22, color: color);
+    return count <= 0 ? glyph : Badge(label: Text(count > 99 ? '99+' : '$count'), backgroundColor: const Color(0xFFD9480F), child: glyph);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -323,7 +332,7 @@ class RoleShell extends StatelessWidget {
                           child: Row(
                             spacing: 12,
                             children: [
-                              Icon(icon, size: 22, color: i == index ? c.ink : c.muted),
+                              _icon(i, icon, i == index ? c.ink : c.muted),
                               Text(label, style: TextStyle(fontSize: 15, fontWeight: i == index ? FontWeight.w700 : FontWeight.w500, color: i == index ? c.ink : c.muted)),
                             ],
                           ),
@@ -354,7 +363,7 @@ class RoleShell extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.center,
               spacing: 4,
               children: [
-                Icon(icon, size: 22, color: on ? c.ink : c.muted),
+                _icon(i, icon, on ? c.ink : c.muted),
                 Text(label, maxLines: 1, style: TextStyle(fontSize: 11, height: 14 / 11, fontWeight: on ? FontWeight.w700 : FontWeight.w500, color: on ? c.ink : c.muted)),
               ],
             ),
