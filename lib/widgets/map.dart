@@ -79,12 +79,18 @@ const _hereDot = DecoratedBox(
 /// Carte du trajet : chargement, livraison, tracé et position du transporteur.
 /// OpenStreetMap dans l'application ; fond de démonstration dans les tests.
 class IfMap extends StatefulWidget {
-  const IfMap({super.key, this.pickup, this.dropoff, this.progress});
+  const IfMap({super.key, this.pickup, this.dropoff, this.progress, this.route = const [], this.truck});
   final Place? pickup;
   final Place? dropoff;
 
   /// Avancement du transporteur entre les deux points, de 0 à 1. Nul : pas de camion affiché.
   final double? progress;
+
+  /// Itinéraire routier calculé par le serveur ; vide : trait droit entre les deux points.
+  final List<Place> route;
+
+  /// Position réelle du camion (temps réel) ; prime sur [progress].
+  final Place? truck;
 
   @override
   State<IfMap> createState() => _IfMapState();
@@ -122,8 +128,10 @@ class _IfMapState extends State<IfMap> {
 
   @override
   Widget build(BuildContext context) {
-    final a = widget.pickup, b = widget.dropoff, t = widget.progress;
-    if (!hasLiveMap) return MapView(progress: t ?? .45, showCarrier: t != null);
+    final a = widget.pickup, b = widget.dropoff, t = widget.progress, truck = widget.truck;
+    if (!hasLiveMap) return MapView(progress: t ?? .45, showCarrier: t != null || truck != null);
+    final line = widget.route.length >= 2 ? [for (final p in widget.route) _ll(p)] : (a != null && b != null ? [_ll(a), _ll(b)] : const <LatLng>[]);
+    final truckAt = truck != null ? _ll(truck) : (a != null && b != null && t != null ? LatLng(a.lat + (b.lat - a.lat) * t, a.lng + (b.lng - a.lng) * t) : null);
     final c = context.c;
     final here = context.store.here;
     return FlutterMap(
@@ -137,12 +145,12 @@ class _IfMapState extends State<IfMap> {
       ),
       children: [
         ..._base(context, attributionInset: 52),
-        // shortcut: trait droit entre les deux points, à remplacer par l'itinéraire routier (OpenRouteService ou serveur).
-        if (a != null && b != null)
+        // Itinéraire du serveur (`routePolyline`) ; à défaut, trait droit entre les deux points.
+        if (line.isNotEmpty)
           PolylineLayer(
             polylines: [
-              Polyline(points: [_ll(a), _ll(b)], strokeWidth: 8, color: Colors.white),
-              Polyline(points: [_ll(a), _ll(b)], strokeWidth: 4, color: c.ink),
+              Polyline(points: line, strokeWidth: 8, color: Colors.white),
+              Polyline(points: line, strokeWidth: 4, color: c.ink),
             ],
           ),
         MarkerLayer(
@@ -150,9 +158,9 @@ class _IfMapState extends State<IfMap> {
             if (here != null) Marker(point: _ll(here), width: 18, height: 18, child: _hereDot),
             if (a != null) Marker(point: _ll(a), width: 28, height: 28, child: const _Pin(dropoff: false)),
             if (b != null) Marker(point: _ll(b), width: 28, height: 28, child: const _Pin(dropoff: true)),
-            if (a != null && b != null && t != null)
+            if (truckAt != null)
               Marker(
-                point: LatLng(a.lat + (b.lat - a.lat) * t, a.lng + (b.lng - a.lng) * t),
+                point: truckAt,
                 width: 44,
                 height: 44,
                 child: Container(
