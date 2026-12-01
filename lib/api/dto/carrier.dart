@@ -39,6 +39,23 @@ class VehicleDto {
       VehicleDto(j['id'] as String, (j['category'] as Json)['code'] as String, j['plateNumber'] as String, (j['payloadKg'] as num).toInt(), j['status'] as String);
 }
 
+/// Membre de l'équipe (`GET /carrier/drivers`) : le transporteur lui-même (`isOwner`) puis ses
+/// éventuels chauffeurs. [id] : identifiant de la ligne de conduite.
+class TeamDriverDto {
+  const TeamDriverDto(this.id, this.isOwner, this.status, this.assignedVehicleId);
+  final String id;
+  final bool isOwner;
+
+  /// PENDING, ACTIVE, SUSPENDED…
+  final String status;
+
+  /// Véhicule qu'il conduit ; nul tant qu'aucun ne lui est attribué (motif NO_VEHICLE).
+  final String? assignedVehicleId;
+
+  factory TeamDriverDto.fromJson(Json j) =>
+      TeamDriverDto(j['id'] as String, j['isOwner'] == true, '${j['status'] ?? ''}', j['assignedVehicle'] is Map ? (j['assignedVehicle'] as Json)['id'] as String? : null);
+}
+
 class DocumentDto {
   const DocumentDto(this.id, this.type, this.status, {this.rejectionReason, this.expiresAt});
   final String id;

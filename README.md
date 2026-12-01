@@ -18,7 +18,7 @@ samples, guidance on mobile development, and a full API reference.
 
 ## Brancher l'app sur le serveur (ifret_backend_v2)
 
-Par défaut, l'app tourne sur ses données de démonstration, en mémoire. Pour la brancher sur le serveur :
+Par défaut, l'app fonctionne avec ses données de démonstration, gardées en mémoire. Pour la brancher sur le serveur :
 
 ```sh
 # 1. Lancer le backend local (dans ifret_backend_v2, avec Docker Desktop)
@@ -30,13 +30,23 @@ flutter run --dart-define=DATA_SOURCE=api \
   --dart-define=UPLOAD_HOST=10.0.2.2:9000
 ```
 
-- `API_BASE_URL` : racine du serveur, sans `/api/v1` (`http://localhost:3000` sur simulateur iOS ou en web).
-- `UPLOAD_HOST` : développement local seulement. Le serveur signe les liens d'envoi des pièces pour `minio:9000`, joignable depuis Docker mais pas depuis le téléphone.
-- Le code SMS est envoyé et vérifié par Firebase Phone Auth (voir plus bas). Pour un serveur local sans compte de service Firebase, ajouter `--dart-define=FAKE_PHONE_AUTH=true` : tout code à 6 chiffres passe alors.
+| Variable (`--dart-define`) | Rôle |
+|---|---|
+| `DATA_SOURCE=api` | Branche l'app sur le serveur (`demo` par défaut). |
+| `API_BASE_URL` | Racine du serveur, sans `/api/v1`. Valeurs : `http://10.0.2.2:3000` sur l'émulateur Android, `http://localhost:3000` sur le simulateur iOS ou en web, `http://<IP du PC>:3000` sur un vrai téléphone. |
+| `UPLOAD_HOST` | Développement local seulement. Remplace l'hôte des liens d'envoi de fichiers, signés pour `minio:9000` ou `localhost:9000` : par exemple `10.0.2.2:9000` ou `<IP du PC>:9000`. |
+| `FAKE_PHONE_AUTH=true` | Pour un serveur local sans compte de service Firebase : tout code à 6 chiffres passe. Sans cette variable, le code est envoyé et vérifié par Firebase Phone Auth (voir plus bas). |
 
-Ce qui passe par le serveur : inscription (avec mot de passe), connexion, mot de passe oublié, reprise de session, profil, comptes Mobile Money, notifications, adresses, prix des demandes (avec code promo) et dossier transporteur (véhicule, pièces, compte de versement, envoi à ILT, suivi de la vérification).
+Tout passe désormais par le serveur :
 
-Ce qui reste simulé, faute d'API côté serveur pour l'instant : courses, recherche de transporteur, missions, paiements, messagerie et versements.
+- **Compte** : inscription (avec mot de passe), connexion, mot de passe oublié, reprise de session, profil, comptes Mobile Money.
+- **Chargeur** : adresses, devis (avec code promo), commande, acompte et solde KKiaPay (widget et QR du transporteur), suivi en direct, ajustements, annulation (avec aperçu de la retenue), reste dû, notation, reçus PDF, réclamations.
+- **Transporteur** : dossier (véhicule, pièces, compte de versement, envoi à ILT, suivi de la vérification), passage en ligne (le véhicule validé lui est attribué automatiquement), envoi des positions, offres en direct, étapes de mission (photos, ajustements, QR du solde, code de livraison), notation, gains, relevé et retraits.
+- **Commun** : temps réel (Socket.IO), chat de mission et assistance, notifications et push (Firebase Cloud Messaging), signalements avec photos, textes légaux.
+
+Le mode démonstration (sans `DATA_SOURCE=api`) est inchangé.
+
+Limite en local : le serveur signe aussi les liens de lecture des fichiers (photos, reçus, textes légaux) pour l'hôte de son `R2_ENDPOINT` (`minio:9000` dans le profil Docker `app`). Ces liens ne s'ouvrent donc pas hors du PC, sur l'émulateur comme sur un téléphone, tant que `UPLOAD_HOST` ne corrige que les envois. Pour tout voir, il faut lancer l'API et le worker sur le PC avec `R2_ENDPOINT=http://<IP du PC>:9000`. La procédure complète est dans [docs/test-telephone.md](docs/test-telephone.md) : clés Firebase et KKiaPay sandbox, numéro de test +229 01 62 60 13 09 (code 142536), approbation du transporteur dans le back-office, parcours en 8 étapes et cas limites.
 
 ## Firebase (Android et iOS)
 
@@ -61,9 +71,25 @@ Dans la console Firebase :
 
 Côté serveur (`ifret_backend_v2/.env`, jamais commité) : `FIREBASE_PROJECT_ID=ifret-39a7b`, `FIREBASE_CLIENT_EMAIL` et `FIREBASE_PRIVATE_KEY`, tirés d'une clé de compte de service (Paramètres du projet → Comptes de service → Générer une clé privée). Sans eux, le serveur local n'accepte que les jetons simulés (`FAKE_PHONE_AUTH=true` dans l'app).
 
-Tests contre le serveur réel (sautés par défaut) :
+## Tests contre le serveur réel
+
+Ces tests sont sautés par défaut. Il faut d'abord lancer l'API et le worker de `ifret_backend_v2` en local, avec le faux Firebase et le faux KKiaPay, c'est-à-dire sans clés dans `.env`.
+
+Pour que le parcours du transporteur fasse approuver son dossier, il faut un membre de l'équipe dont le TOTP est connu. Le script suivant le crée et affiche les variables à ajouter à la commande :
 
 ```sh
+(cd ../ifret_backend_v2 && node --env-file=.env ../ifret_proposal/test/api/live_admin.mjs)
+# --dart-define=ADMIN_EMAIL=… --dart-define=ADMIN_PASSWORD=… --dart-define=ADMIN_TOTP_SECRET=…
+
 flutter test test/api/backend_live_test.dart --dart-define=API_LIVE=true \
-  --dart-define=API_BASE_URL=http://localhost:3000 --dart-define=UPLOAD_HOST=localhost:9000
+  --dart-define=API_BASE_URL=http://localhost:3000 --dart-define=UPLOAD_HOST=localhost:9000 \
+  <variables ADMIN_* affichées par le script>
 ```
+
+Les parcours couverts :
+
+- **Chargeur** : inscription, connexion, adresse, devis et mot de passe oublié. Puis commande (`PENDING_DEPOSIT`), liste et détail, acompte (valeurs du widget KKiaPay ; la même clé d'idempotence rend le même paiement), aperçu et annulation gratuite. Le `mission:status` est reçu par le socket.
+- **Transporteur** : dossier complet et envoyé. Avec les variables `ADMIN_*` : approbation, passage en ligne, position, offres, retour hors ligne, gains, relevé et retraits.
+- **Messagerie** : assistance, signalement avec photo, notifications, conditions.
+
+Le faux KKiaPay ne laisse pas un paiement aboutir par HTTP : le parcours s'arrête donc à la création de l'acompte. Le parcours complet se teste à la main, sur téléphone.
