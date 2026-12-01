@@ -40,13 +40,21 @@ flutter run --dart-define=DATA_SOURCE=api \
 Tout passe désormais par le serveur :
 
 - **Compte** : inscription (avec mot de passe), connexion, mot de passe oublié, reprise de session, profil, comptes Mobile Money.
-- **Chargeur** : adresses, devis (avec code promo), commande, acompte et solde KKiaPay (widget et QR du transporteur), suivi en direct, ajustements, annulation (avec aperçu de la retenue), reste dû, notation, reçus PDF, réclamations.
+- **Chargeur** : adresses, devis (avec code promo), commande, acompte et solde par Mobile Money (voir « Paiements » plus bas ; solde à distance ou avec le code du transporteur), suivi en direct, ajustements, annulation (avec aperçu de la retenue), reste dû, notation, reçus PDF, réclamations.
 - **Transporteur** : dossier (véhicule, pièces, compte de versement, envoi à ILT, suivi de la vérification), passage en ligne (le véhicule validé lui est attribué automatiquement), envoi des positions, offres en direct, étapes de mission (photos, ajustements, QR du solde, code de livraison), notation, gains, relevé et retraits.
 - **Commun** : temps réel (Socket.IO), chat de mission et assistance, notifications et push (Firebase Cloud Messaging), signalements avec photos, textes légaux.
 
 Le mode démonstration (sans `DATA_SOURCE=api`) est inchangé.
 
-Limite en local : le serveur signe aussi les liens de lecture des fichiers (photos, reçus, textes légaux) pour l'hôte de son `R2_ENDPOINT` (`minio:9000` dans le profil Docker `app`). Ces liens ne s'ouvrent donc pas hors du PC, sur l'émulateur comme sur un téléphone, tant que `UPLOAD_HOST` ne corrige que les envois. Pour tout voir, il faut lancer l'API et le worker sur le PC avec `R2_ENDPOINT=http://<IP du PC>:9000`. La procédure complète est dans [docs/test-telephone.md](docs/test-telephone.md) : clés Firebase et KKiaPay sandbox, numéro de test +229 01 62 60 13 09 (code 142536), approbation du transporteur dans le back-office, parcours en 8 étapes et cas limites.
+### Paiements
+
+FedaPay est l'agrégateur par défaut, KKiaPay reste en secours. Seul le serveur dit qu'un paiement a réussi.
+
+- **Avant de payer**, le chargeur choisit l'opérateur (seulement ceux de `enabledOperators` dans `GET /config`) et saisit le numéro à débiter (`PayerForm`, prérempli avec son compte Mobile Money par défaut). L'écran montre le montant, les frais de paiement estimés (`paymentFeeRate` de `GET /config`, arrondis au franc supérieur) et le total à valider sur le téléphone. Les frais sont à la charge du chargeur, en plus du montant.
+- **FedaPay** : `POST /missions/:id/payments` (`Idempotency-Key`) rend un paiement `PROCESSING` sans `widget`. Le serveur a déjà envoyé la demande sur le téléphone du payeur, qui la valide avec son code secret. L'écran d'attente affiche le total facturé par le serveur (`chargedAmount`, dont `customerFee`), puis suit le statut par l'événement `payment:status`, et en secours par `GET /payments/:id` toutes les 4 s.
+- **KKiaPay (secours)** : quand le paiement revient avec un `widget` (réglage serveur `payments.gateway = KKIAPAY`), l'app ouvre le widget KKiaPay puis appelle `POST /payments/:id/check`. Voir [docs/kkiapay-sdk.md](docs/kkiapay-sdk.md).
+
+Limite en local : le serveur signe aussi les liens de lecture des fichiers (photos, reçus, textes légaux) pour l'hôte de son `R2_ENDPOINT` (`minio:9000` dans le profil Docker `app`). Ces liens ne s'ouvrent donc pas hors du PC, sur l'émulateur comme sur un téléphone, tant que `UPLOAD_HOST` ne corrige que les envois. Pour tout voir, il faut lancer l'API et le worker sur le PC avec `R2_ENDPOINT=http://<IP du PC>:9000`. La procédure complète est dans [docs/test-telephone.md](docs/test-telephone.md) : clés Firebase et FedaPay sandbox (numéros 64000001 et 66000001, webhook par tunnel), secours KKiaPay, numéro de test +229 01 62 60 13 09 (code 142536), approbation du transporteur dans le back-office, parcours en 8 étapes et cas limites.
 
 ## Firebase (Android et iOS)
 
@@ -73,7 +81,7 @@ Côté serveur (`ifret_backend_v2/.env`, jamais commité) : `FIREBASE_PROJECT_ID
 
 ## Tests contre le serveur réel
 
-Ces tests sont sautés par défaut. Il faut d'abord lancer l'API et le worker de `ifret_backend_v2` en local, avec le faux Firebase et le faux KKiaPay, c'est-à-dire sans clés dans `.env`.
+Ces tests sont sautés par défaut. Il faut d'abord lancer l'API et le worker de `ifret_backend_v2` en local, avec le faux Firebase et la fausse passerelle FedaPay, c'est-à-dire sans clés dans `.env`.
 
 Pour que le parcours du transporteur fasse approuver son dossier, il faut un membre de l'équipe dont le TOTP est connu. Le script suivant le crée et affiche les variables à ajouter à la commande :
 
@@ -88,8 +96,8 @@ flutter test test/api/backend_live_test.dart --dart-define=API_LIVE=true \
 
 Les parcours couverts :
 
-- **Chargeur** : inscription, connexion, adresse, devis et mot de passe oublié. Puis commande (`PENDING_DEPOSIT`), liste et détail, acompte (valeurs du widget KKiaPay ; la même clé d'idempotence rend le même paiement), aperçu et annulation gratuite. Le `mission:status` est reçu par le socket.
+- **Chargeur** : inscription, connexion, adresse, devis et mot de passe oublié. Puis commande (`PENDING_DEPOSIT`), liste et détail, acompte par FedaPay (paiement `PROCESSING` sans widget, frais ajoutés par le serveur ; la même clé d'idempotence rend le même paiement), aperçu et annulation gratuite. Le `mission:status` est reçu par le socket.
 - **Transporteur** : dossier complet et envoyé. Avec les variables `ADMIN_*` : approbation, passage en ligne, position, offres, retour hors ligne, gains, relevé et retraits.
 - **Messagerie** : assistance, signalement avec photo, notifications, conditions.
 
-Le faux KKiaPay ne laisse pas un paiement aboutir par HTTP : le parcours s'arrête donc à la création de l'acompte. Le parcours complet se teste à la main, sur téléphone.
+La fausse passerelle FedaPay garde le paiement en cours, comme un payeur qui n'a pas encore validé : le parcours s'arrête donc à l'envoi de la demande d'acompte. Le parcours complet se teste à la main, sur téléphone.

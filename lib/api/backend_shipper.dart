@@ -2,8 +2,8 @@ import 'backend.dart';
 
 /// Appels du chargeur pour les lots 6 à 9 : commande d'une course (`POST /missions`), liste et
 /// détail, annulation (aperçu puis annulation), reçus, ajustements (accepter, refuser), notation,
-/// réclamation, et paiements KKiaPay (`POST /missions/:id/payments`, `/payments/:id/check`,
-/// `GET /payments/:id`).
+/// réclamation, et paiements (`POST /missions/:id/payments`, `/payments/:id/check`,
+/// `GET /payments/:id`) : FedaPay par défaut, KKiaPay en secours.
 ///
 /// Profil : `ApiProfile.shipper`. Paiements : `idempotencyKey` obligatoire
 /// (`ApiClient.newIdempotencyKey()`, la même clé pour rejouer la même tentative).
@@ -82,7 +82,8 @@ extension BackendShipper on Backend {
   // ───────────── Paiements ─────────────
 
   /// Ouvre un paiement : acompte, solde ou reste dû (BALANCE). Montant calculé par le serveur.
-  /// [operator] : MTN, MOOV ou CELTIIS ; [phone] au format E.164. Solde sur place : [qrToken] ou [shortCode].
+  /// [operator] : MTN, MOOV ou CELTIIS ; [phone] au format E.164, le numéro à débiter. Solde sur place :
+  /// [qrToken] ou [shortCode]. Avec FedaPay, le serveur envoie la demande sur ce téléphone (pas de widget).
   Future<PaymentDto> createPayment(
     String missionId, {
     required PaymentPurpose purpose,
@@ -100,7 +101,7 @@ extension BackendShipper on Backend {
         'shortCode': ?shortCode,
       }) as Json);
 
-  /// Demande au serveur de relire le statut chez KKiaPay, à la fermeture du widget.
+  /// Demande au serveur de relire le statut chez KKiaPay, à la fermeture du widget (secours KKiaPay).
   Future<PaymentDto> checkPayment(String paymentId, {String? transactionId}) async =>
       PaymentDto.fromJson(await client.post('payments/$paymentId/check', profile: _p, body: {'transactionId': ?transactionId}) as Json);
 

@@ -190,6 +190,16 @@ class AppStore extends ChangeNotifier {
   List<VehicleCategoryDto> vehicleCategories = const [];
   List<GoodsCategoryDto> goodsCategories = const [];
 
+  /// Opérateurs Mobile Money acceptés pour payer (clés de [mobileMoney]), d'après `GET /config`.
+  List<String> enabledOperators = mobileMoney.keys.toList();
+
+  /// Taux des frais de paiement ajoutés au montant (`paymentFeeRate` de `GET /config`).
+  /// En démonstration, le taux par défaut du serveur.
+  double paymentFeeRate = kDefaultPaymentFeeRate;
+
+  /// Frais de paiement estimés pour [amount], comme le serveur les calcule.
+  int paymentFee(int amount) => estimatePaymentFee(amount, paymentFeeRate);
+
   /// Dossier transporteur : DRAFT, PENDING_VERIFICATION, CHANGES_REQUESTED, ACTIVE, REJECTED, SUSPENDED.
   /// Nul en démonstration, où seul [dossierValidated] compte.
   String? carrierStatus;

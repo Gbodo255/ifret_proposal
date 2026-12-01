@@ -98,6 +98,15 @@ class FakeServer {
           {'id': 'vc-truck', 'code': 'TRUCK_10T', 'maxPayloadKg': 10000, 'requiresAnatt': true},
           {'id': 'vc-van', 'code': 'VAN', 'maxPayloadKg': 1500, 'requiresAnatt': false},
         ]);
+    on('GET', 'config', (r, m) => {
+          'depositRate': 0.5,
+          'quoteTtlMinutes': 30,
+          'maxScheduleDays': 30,
+          'enabledOperators': ['MTN', 'MOOV', 'CELTIIS'],
+          'paymentFeeRate': 0.015,
+          'verificationTargetHours': 48,
+          'supportPhone': null,
+        });
     on('GET', 'catalog/goods-categories', (r, m) => [
           {'id': 'g-mat', 'code': 'MATERIALS', 'status': 'ALLOWED'},
         ]);

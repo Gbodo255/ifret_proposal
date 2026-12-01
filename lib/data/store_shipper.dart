@@ -1,6 +1,6 @@
 part of 'store.dart';
 
-// Chargeur, mode serveur (lots 6 à 9) : commande d'une course, paiements KKiaPay (acompte, solde,
+// Chargeur, mode serveur (lots 6 à 9) : commande d'une course, paiements (acompte, solde,
 // reste dû), recherche, suivi en direct, ajustements, annulation, reçus, notation, réclamation.
 // Les écrans gardent un seul chemin : en démonstration, les méthodes gardent le comportement en mémoire.
 
@@ -48,13 +48,13 @@ class PayRequest {
   final String missionId;
   final PaymentPurpose purpose;
 
-  /// Montant attendu, affiché (le serveur le recalcule) ; frais KKiaPay en sus.
+  /// Montant attendu, affiché (le serveur le recalcule) ; frais de paiement en sus.
   final int amount;
 
   /// Clé de [mobileMoney] (mtn, moov, celtiis).
   final String operator;
 
-  /// Numéro local à 10 chiffres.
+  /// Numéro local à 10 chiffres, à débiter : la demande de paiement arrive sur ce téléphone.
   final String phone;
 
   /// « Acompte », « Solde », « Montant dû ».
@@ -64,6 +64,19 @@ class PayRequest {
 
   /// Règlement d'un reste dû (course close) : on revient à l'écran du montant dû.
   final bool outstanding;
+
+  /// Même paiement, avec l'opérateur et le numéro choisis dans le formulaire du payeur.
+  PayRequest withPayer(String operator, String phone) => PayRequest(
+        missionId: missionId,
+        purpose: purpose,
+        amount: amount,
+        operator: operator,
+        phone: phone,
+        label: label,
+        shortCode: shortCode,
+        qrToken: qrToken,
+        outstanding: outstanding,
+      );
 }
 
 /// Ce que le serveur dit des courses du chargeur, au-delà de [AppStore.courses].

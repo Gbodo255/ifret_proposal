@@ -165,12 +165,28 @@ extension AppStoreApi on AppStore {
   }
 
   Future<void> _loadCatalog() async {
+    await _loadConfig();
     if (vehicleCategories.isNotEmpty && goodsCategories.isNotEmpty) return;
     final (vehicles, goods) = (await _api.vehicleCategories(), await _api.goodsCategories());
     update(() {
       vehicleCategories = vehicles;
       goodsCategories = goods;
     });
+  }
+
+  /// Opérateurs actifs et taux des frais de paiement. Sans réponse, les valeurs par défaut restent :
+  /// le serveur recalcule de toute façon le montant facturé.
+  Future<void> _loadConfig() async {
+    try {
+      final config = await _api.appConfig();
+      update(() {
+        final operators = config.enabledOperators.where(mobileMoney.containsKey).toList();
+        if (operators.isNotEmpty) enabledOperators = operators;
+        paymentFeeRate = config.paymentFeeRate;
+      });
+    } on ApiException {
+      // Réglages indisponibles : estimation par défaut, tous les opérateurs.
+    }
   }
 
   // ───────────── Compte ─────────────

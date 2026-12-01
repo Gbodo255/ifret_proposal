@@ -45,7 +45,7 @@ class ApiException implements Exception {
         'PAYMENT_MODE_UNAVAILABLE' => 'Ce moyen de paiement n’est pas disponible pour le moment.',
         'PAYMENT_IN_PROGRESS' => 'Un paiement est déjà en cours pour cette course.',
         'PAYMENT_ALREADY_CONFIRMED' => 'Ce paiement est déjà confirmé.',
-        'PROVIDER_UNAVAILABLE' => 'KKiaPay ne répond pas. Réessaie dans un instant.',
+        'PROVIDER_UNAVAILABLE' => 'Le service de paiement ne répond pas. Réessaie dans un instant.',
         'RESOURCE_BUSY' => 'Le reçu est en préparation. Réessaie dans quelques secondes.',
         'MISSION_NOT_CANCELLABLE' => 'Cette course ne peut plus être annulée.',
         'INVALID_MISSION_TRANSITION' || 'CONFLICT' => 'La course a changé d’étape entre-temps. Recharge et réessaie.',

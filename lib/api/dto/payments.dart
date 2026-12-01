@@ -1,5 +1,7 @@
-// Paiements KKiaPay (lot 7) : acompte, solde, reste dû. Le serveur calcule le montant ; les frais
-// KKiaPay s'ajoutent, à la charge du chargeur. Seul le serveur dit qu'un paiement a réussi.
+// Paiements (lot 7) : acompte, solde, reste dû. Le serveur calcule le montant ; les frais de
+// paiement s'ajoutent, à la charge du chargeur. Seul le serveur dit qu'un paiement a réussi.
+// FedaPay (par défaut) : le serveur envoie lui-même la demande sur le téléphone du payeur.
+// KKiaPay (secours) : le serveur rend un [WidgetSession] que l'app ouvre.
 
 import 'common.dart';
 
@@ -60,7 +62,10 @@ class PaymentDto {
     required this.missionId,
     required this.purpose,
     required this.amount,
+    this.customerFee = 0,
+    int? chargedAmount,
     this.gatewayFee,
+    this.gateway = 'FEDAPAY',
     required this.operator,
     required this.phone,
     required this.channel,
@@ -69,7 +74,7 @@ class PaymentDto {
     this.expiresAt,
     this.confirmedAt,
     this.widget,
-  });
+  }) : chargedAmount = chargedAmount ?? amount + customerFee;
   final String id;
 
   /// PAY-…
@@ -77,11 +82,20 @@ class PaymentDto {
   final String missionId;
   final PaymentPurpose purpose;
 
-  /// Hors frais KKiaPay.
+  /// Montant dû, hors frais de paiement.
   final int amount;
 
-  /// Frais KKiaPay payés par le chargeur, connus après confirmation.
+  /// Frais de paiement ajoutés par le serveur (FedaPay) ; 0 avec KKiaPay, qui ajoute les siens de son côté.
+  final int customerFee;
+
+  /// Ce que le payeur valide sur son téléphone : [amount] + [customerFee].
+  final int chargedAmount;
+
+  /// Frais annoncés par l'agrégateur, connus après confirmation.
   final int? gatewayFee;
+
+  /// FEDAPAY ou KKIAPAY.
+  final String gateway;
 
   /// MTN, MOOV, CELTIIS.
   final String operator;
@@ -93,6 +107,8 @@ class PaymentDto {
   final String? failureReason;
   final DateTime? expiresAt;
   final DateTime? confirmedAt;
+
+  /// Mode widget KKiaPay seulement ; nul avec FedaPay, la demande est déjà sur le téléphone.
   final WidgetSession? widget;
 
   factory PaymentDto.fromJson(Json j) => PaymentDto(
@@ -101,7 +117,10 @@ class PaymentDto {
         missionId: '${j['missionId'] ?? ''}',
         purpose: PaymentPurpose.parse(j['purpose']),
         amount: asInt(j['amount']),
+        customerFee: asIntOrNull(j['customerFee']) ?? 0,
+        chargedAmount: asIntOrNull(j['chargedAmount']),
         gatewayFee: asIntOrNull(j['gatewayFee']),
+        gateway: '${j['gateway'] ?? (j['widget'] is Map ? 'KKIAPAY' : 'FEDAPAY')}',
         operator: '${j['operator'] ?? ''}',
         phone: '${j['phone'] ?? ''}',
         channel: '${j['channel'] ?? 'IN_APP'}',

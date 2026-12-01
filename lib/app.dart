@@ -170,6 +170,10 @@ class _IfretAppState extends State<IfretApp> {
               // Lien direct sans paiement : rien à suivre, retour à l'accueil.
               return request == null ? const ChargeurShell() : PaiementEnCoursScreen(request: request);
             },
+            R.cPayer: (context) {
+              final request = context.arg<PayRequest>();
+              return request == null ? const ChargeurShell() : PayerScreen(request: request);
+            },
             R.cSoldeCode: (context) => SoldeCodeScreen(courseRef: context.arg<String>()),
             R.cAjustement: (context) => AjustementScreen(courseRef: context.arg<String>()),
             R.cReclamation: (context) => ReclamationScreen(courseRef: context.arg<String>()),
