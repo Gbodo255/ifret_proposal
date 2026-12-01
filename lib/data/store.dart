@@ -40,6 +40,9 @@ String _hhmm([DateTime? d]) {
 class AppStore extends ChangeNotifier {
   AppStore({this.api, this._phoneAuth, this.realtime}) {
     api?.client.onSessionExpired = () {
+      // Session perdue : le jeton push ne peut plus être retiré chez le serveur (DELETE refusé).
+      // Supprimé chez Firebase, il devient invalide et le serveur l'oublie au prochain envoi refusé.
+      unawaited(comms.push?.deleteToken());
       _clearAccount();
       onSignedOut?.call();
     };

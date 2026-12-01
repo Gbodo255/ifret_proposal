@@ -29,19 +29,34 @@ extension AppStoreApi on AppStore {
   }
 
   /// Au lancement : reprend la session enregistrée et rend l'écran d'arrivée, ou nul.
-  /// Sans réseau, la session est gardée pour le prochain lancement.
+  /// Seule une session refusée par le serveur est effacée : sans réseau ou serveur en panne, elle
+  /// est gardée pour le prochain lancement ; un rechargement incomplet n'empêche pas d'entrer.
   Future<String?> restoreSession() async {
     if (!live || !await _api.client.restore()) return null;
     try {
       _applyMe(await _api.me());
-      await refresh();
-      _startSession();
-      return homeRoute;
     } on ApiException catch (e) {
-      if (!e.isNetwork) await _api.client.clearTokens();
+      if (_sessionRefused(e)) await _api.client.clearTokens();
       return null;
     }
+    try {
+      await refresh();
+    } on ApiException catch (e) {
+      if (_sessionRefused(e)) {
+        await _api.client.clearTokens();
+        update(_clearAccount);
+        return null;
+      }
+      // Le reste se recharge à l'ouverture des écrans et à la reconnexion du temps réel.
+    }
+    _startSession();
+    return homeRoute;
   }
+
+  /// La session n'est plus valable : jetons déjà effacés par un renouvellement refusé, ou
+  /// compte refusé (403, ex. ACCOUNT_SUSPENDED). Un 401 seul peut venir d'un renouvellement
+  /// impossible faute de réseau : les jetons sont alors gardés.
+  bool _sessionRefused(ApiException e) => !_api.client.signedIn || e.status == 403;
 
   /// Envoie le code SMS au numéro. [resend] : nouveau code au même numéro.
   Future<void> sendPhoneCode(String digits, {bool resend = false}) => phoneAuth.sendCode(intlPhone(digits), resend: resend);

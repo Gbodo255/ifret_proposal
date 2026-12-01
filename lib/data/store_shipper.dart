@@ -222,10 +222,16 @@ extension StoreShipper on AppStore {
 
   /// Recharge les données du chargeur (appelé par `refresh`) : les courses en cours, puis la
   /// première page de toutes les courses.
+  /// Une erreur du serveur ou du réseau garde la liste connue, sans empêcher la connexion.
   Future<void> _refreshShipper() async {
     if (!live) return;
-    final ongoing = await _shipperApi.missions(statuses: _ongoingStatuses, perPage: 50);
-    final first = await _shipperApi.missions();
+    final ApiPage<MissionSummaryDto> ongoing, first;
+    try {
+      ongoing = await _shipperApi.missions(statuses: _ongoingStatuses, perPage: 50);
+      first = await _shipperApi.missions();
+    } on ApiException {
+      return;
+    }
     update(() {
       final previous = {for (final c in courses) c.id: c};
       final seen = <String>{};

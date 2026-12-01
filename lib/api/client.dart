@@ -186,7 +186,9 @@ class ApiClient {
           await saveTokens(Tokens.fromJson(data as Map<String, dynamic>));
           return true;
         } on ApiException catch (e) {
-          if (e.isNetwork) return false;
+          // Réseau absent, serveur en panne ou trop sollicité : la session reste, on réessaiera.
+          // Seul un refus du jeton (400, 401, 403) la termine.
+          if (e.status != 400 && e.status != 401 && e.status != 403) return false;
           await clearTokens();
           onSessionExpired?.call();
           return false;
