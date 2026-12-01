@@ -37,6 +37,23 @@ class ApiException implements Exception {
         'VERIFICATION_INCOMPLETE' => 'Le dossier est incomplet : ajoute les pièces manquantes.',
         'INVALID_STATUS_TRANSITION' => 'Le dossier ne peut plus être modifié pour l’instant.',
         'VALIDATION_FAILED' => 'Certaines informations ne sont pas valides.',
+        // Transporteur : conduite, missions, retraits.
+        'DRIVER_NOT_ELIGIBLE' => 'Tu ne peux pas encore passer en ligne.',
+        'MISSION_ALREADY_TAKEN' => 'Trop tard : un autre transporteur a pris cette mission.',
+        'MISSION_CONFLICT' => 'Tu as déjà une mission à ce moment-là.',
+        'INVALID_MISSION_TRANSITION' => 'Cette étape n’est plus possible : la mission a changé.',
+        'NOT_AT_LOCATION' => 'Tu n’es pas encore sur place. Approche-toi de l’adresse.',
+        'PHOTOS_REQUIRED' => 'Ajoute les photos demandées avant de continuer.',
+        'ADJUSTMENT_TOO_HIGH' => 'Ce montant dépasse le plafond autorisé pour un ajustement.',
+        'INVALID_DELIVERY_CODE' => 'Code de livraison incorrect.',
+        'DELIVERY_CODE_LOCKED' => 'Code incorrect trop de fois. Appelle l’assistance ILT.',
+        'BALANCE_NOT_DUE' => 'Un ajustement attend encore la réponse du chargeur.',
+        'PAYMENT_NOT_DUE' => 'Rien à payer : le solde est déjà réglé.',
+        'RATING_NOT_ALLOWED' => 'Cette mission ne peut plus être notée.',
+        'OUT_OF_SERVICE_AREA' => 'Tu es hors de la zone desservie par i-fret.',
+        'PAYOUT_BELOW_MINIMUM' => 'Le montant est sous le minimum de retrait.',
+        'INSUFFICIENT_BALANCE' => 'Ton solde ne suffit pas pour ce retrait.',
+        'PAYOUT_ACCOUNT_REQUIRED' => 'Ajoute d’abord un compte de versement Mobile Money.',
         _ => 'Une erreur est survenue. Réessaie dans un instant.',
       };
 
