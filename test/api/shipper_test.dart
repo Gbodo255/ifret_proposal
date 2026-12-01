@@ -1,0 +1,410 @@
+// Parcours du chargeur en mode serveur, face au faux serveur et au faux temps réel :
+// commande, paiement, recherche, suivi, ajustements, solde, annulation, fin de course.
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:ifret/api/backend.dart' show MissionStatus;
+import 'package:ifret/api/realtime.dart';
+import 'package:ifret/app.dart';
+import 'package:ifret/data/store.dart';
+import 'package:ifret/routes.dart';
+import 'package:ifret/screens/chargeur/paiement.dart' show kKkiapayFees;
+import 'package:ifret/services/polyline.dart';
+import 'package:ifret/widgets/ui.dart' show Dig;
+
+import 'fake_server.dart';
+
+final _now = DateTime.now().toUtc().toIso8601String();
+
+Map<String, Object?> _place(String address, double lat, double lng) => {'address': address, 'details': null, 'location': {'lat': lat, 'lng': lng}};
+
+const _driver = {'id': 'd1', 'firstName': 'Rodrigue', 'lastName': 'Hounkpè', 'phone': '+2290196442018', 'photoUrl': null, 'ratingAvg': 4.8, 'ratingCount': 12};
+
+Map<String, Object?> _adjustment(String id, {String status = 'PENDING_SHIPPER', int amount = 8000, String type = 'OVERWEIGHT'}) =>
+    {'id': id, 'missionId': 'mi1', 'type': type, 'amount': amount, 'note': '600 kg en plus', 'status': status, 'shipperRefusalNote': null, 'arbitrationNote': null, 'decidedAt': null, 'photos': [], 'createdAt': _now};
+
+Map<String, Object?> _mission({
+  String status = 'PENDING_DEPOSIT',
+  String? deliveryCode,
+  List<Map<String, Object?>> adjustments = const [],
+  int adjustmentsAmount = 0,
+  int? balanceAmount,
+  int outstandingAmount = 0,
+  Map<String, Object?> timeline = const {},
+}) =>
+    {
+      'id': 'mi1',
+      'reference': 'MI-261201-4F7K',
+      'status': status,
+      'scheduledAt': null,
+      'pickup': {..._place('Port autonome de Cotonou', 6.3486, 2.4313), 'contactName': null, 'contactPhone': null},
+      'dropoff': _place('Marché Arzèkè, Parakou', 9.33, 2.6283),
+      'recipient': {'name': 'Aïcha Bio', 'phone': '+2290196000034'},
+      'goods': {'categoryId': 'g-mat', 'description': null, 'loadMeasure': 'WEIGHT', 'weightKg': 8000, 'volumeM3': null, 'packagesCount': 120, 'isFragile': false, 'isPerishable': false, 'isRefrigerated': false},
+      'options': {'loading': true, 'unloading': true, 'floorsCount': 0, 'isUrgent': false},
+      'vehicleCategory': {'id': 'vc-truck', 'code': 'TRUCK_10T', 'nameKey': 'vehicle.truck'},
+      'distanceM': 415000,
+      'durationS': 21600,
+      'routePolyline': '_p~iF~ps|U_ulLnnqC_mqNvxq`@',
+      'amounts': {
+        'price': 100000,
+        'priceMin': 90000,
+        'priceMax': 110000,
+        'discountAmount': 0,
+        'adjustmentsAmount': adjustmentsAmount,
+        'totalAmount': 100000 + adjustmentsAmount,
+        'depositRate': 0.5,
+        'depositAmount': 50000,
+        'depositStatus': status == 'PENDING_DEPOSIT' ? 'PENDING' : 'SUCCEEDED',
+        'balanceAmount': balanceAmount,
+        'outstandingAmount': outstandingAmount,
+      },
+      'deliveryCode': deliveryCode,
+      'driver': const ['PENDING_DEPOSIT', 'SEARCHING', 'AWAITING_DECISION'].contains(status) ? null : _driver,
+      'vehicle': const ['PENDING_DEPOSIT', 'SEARCHING', 'AWAITING_DECISION'].contains(status) ? null : {'id': 'v1', 'plateNumber': 'AB 4521 RB', 'category': null},
+      'photos': [],
+      'adjustments': adjustments,
+      'timeline': timeline,
+      'cancellation': null,
+      'createdAt': _now,
+    };
+
+Map<String, Object?> _summary(Map<String, Object?> m) {
+  final amounts = m['amounts']! as Map;
+  return {
+    'id': m['id'],
+    'reference': m['reference'],
+    'status': m['status'],
+    'scheduledAt': null,
+    'pickupAddress': (m['pickup']! as Map)['address'],
+    'dropoffAddress': (m['dropoff']! as Map)['address'],
+    'vehicleCategory': m['vehicleCategory'],
+    'totalAmount': amounts['totalAmount'],
+    'depositAmount': amounts['depositAmount'],
+    'outstandingAmount': amounts['outstandingAmount'],
+    'createdAt': m['createdAt'],
+  };
+}
+
+Map<String, Object?> _payment({String id = 'p1', String purpose = 'DEPOSIT', int amount = 50000, String status = 'PENDING', bool widget = true}) => {
+      'id': id,
+      'reference': 'PAY-1',
+      'missionId': 'mi1',
+      'purpose': purpose,
+      'amount': amount,
+      'gatewayFee': null,
+      'operator': 'MOOV',
+      'phone': '+2290197000012',
+      'channel': 'IN_APP',
+      'status': status,
+      'failureReason': null,
+      'expiresAt': null,
+      'confirmedAt': null,
+      'widget': widget ? {'publicKey': 'pk', 'sandbox': true, 'amount': amount, 'reference': 'PAY-1', 'phone': '+2290197000012'} : null,
+    };
+
+Map<String, dynamic> _body(FakeServer server, String method, String path) => server.lastBody(method, path) ?? const {};
+
+Future<void> _wait(WidgetTester tester, [int ms = 1600]) async {
+  for (var t = 0; t < ms; t += 200) {
+    await tester.pump(const Duration(milliseconds: 200));
+  }
+}
+
+Future<void> _tap(WidgetTester tester, String text) async {
+  final target = find.text(text).last;
+  await tester.ensureVisible(target);
+  await tester.pump();
+  await tester.tap(target);
+  await _wait(tester);
+}
+
+/// Attend une action du magasin en laissant tourner l'app.
+Future<T> _run<T>(WidgetTester tester, Future<T> future) async {
+  await _wait(tester, 600);
+  return future;
+}
+
+/// Ouvre l'app, connecte le chargeur, puis ouvre [route].
+Future<(AppStore, FakeRealtime, NavigatorState)> _open(WidgetTester tester, FakeServer server, {String route = R.c, Object? args}) async {
+  tester.view.physicalSize = const Size(390, 844);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  final rt = FakeRealtime();
+  await tester.pumpWidget(IfretApp(backend: server.backend(), realtime: rt));
+  final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+  final store = tester.element(find.byType(Navigator)).store;
+  await _run(tester, store.login('0197000012', 'motdepasse'));
+  navigator.pushNamedAndRemoveUntil(R.c, (_) => false);
+  await _wait(tester, 800);
+  if (route != R.c) {
+    navigator.pushNamed(route, arguments: args);
+    await _wait(tester);
+  }
+  return (store, rt, navigator);
+}
+
+/// Faux serveur du chargeur : [mission] est la course telle que le serveur la rend à cet instant.
+FakeServer _server(Map<String, Object?> Function() mission, {bool listed = true}) => FakeServer(profile: 'SHIPPER')
+  ..on('GET', 'missions', (r, m) => FakePage(listed ? [_summary(mission())] : [], {'page': 1, 'perPage': 20, 'total': listed ? 1 : 0, 'totalPages': 1}))
+  ..on('GET', 'missions/mi1', (r, m) => mission());
+
+void main() {
+  setUpAll(() async {
+    final loader = FontLoader('WorkSans');
+    for (final weight in ['Regular', 'Medium', 'SemiBold', 'Bold']) {
+      loader.addFont(File('assets/fonts/WorkSans-$weight.ttf').readAsBytes().then((b) => ByteData.sublistView(b)));
+    }
+    await loader.load();
+  });
+
+  test('le tracé du serveur se décode en points', () {
+    final points = decodePolyline('_p~iF~ps|U_ulLnnqC_mqNvxq`@');
+    expect([for (final p in points) (p.lat, p.lng)], [(38.5, -120.2), (40.7, -120.95), (43.252, -126.453)]);
+    expect(decodePolyline('_p~iF'), isEmpty);
+    expect(decodePolyline(null), isEmpty);
+  });
+
+  testWidgets('commande, acompte KKiaPay, recherche, transporteur trouvé, suivi en direct', (tester) async {
+    var status = 'PENDING_DEPOSIT';
+    final server = _server(() => _mission(status: status), listed: false)
+      ..on('POST', 'quotes', (r, m) => {
+            'id': 'q1',
+            'vehicleCategory': {'code': 'TRUCK_10T'},
+            'suggestedCategory': {'code': 'TRUCK_10T'},
+            'distanceM': 415000,
+            'durationS': 21600,
+            'price': 100000,
+            'priceMin': 90000,
+            'priceMax': 110000,
+            'discountAmount': 0,
+            'totalAmount': 100000,
+            'depositAmount': 50000,
+            'balanceAmount': 50000,
+            'promoCode': null,
+            'expiresAt': DateTime.now().add(const Duration(minutes: 30)).toUtc().toIso8601String(),
+          })
+      ..on('POST', 'missions', (r, m) => _mission())
+      ..on('POST', 'missions/mi1/payments', (r, m) => _payment())
+      ..on('POST', 'payments/p1/check', (r, m) => _payment(status: 'PROCESSING'))
+      ..on('GET', 'payments/p1', (r, m) => _payment(status: 'PROCESSING'));
+    final (store, rt, navigator) = await _open(tester, server);
+    store.update(() => store.draft
+      ..pickup = Mock.port
+      ..dropoff = Mock.arzeke);
+    await _run(tester, store.priceDraft());
+    navigator.pushNamed(R.cPaiement);
+    await _wait(tester);
+    expect(find.text(kKkiapayFees), findsOneWidget);
+
+    await _tap(tester, 'Payer ${money(50000)}');
+    expect(_body(server, 'POST', 'missions'), containsPair('quoteId', 'q1'));
+    expect(_body(server, 'POST', 'missions')['recipientPhone'], '+2290196000034');
+    final pay = server.requests.lastWhere((r) => r.url.path.endsWith('missions/mi1/payments'));
+    expect(pay.headers['idempotency-key'], hasLength(32));
+    expect(jsonDecode(pay.body), {'purpose': 'DEPOSIT', 'operator': 'MOOV', 'phone': '+2290197000012'});
+    // Le widget (simulé en test) rend sa transaction : le serveur la vérifie, mais ne la croit pas sur parole.
+    expect(_body(server, 'POST', 'payments/p1/check'), {'transactionId': 'tx-test'});
+    expect(find.text('Valide le paiement'), findsOneWidget);
+
+    status = 'SEARCHING';
+    rt.emit(RealtimeEvent.paymentStatus, {'paymentId': 'p1', 'missionId': 'mi1', 'reference': 'PAY-1', 'purpose': 'DEPOSIT', 'status': 'SUCCEEDED', 'amount': 50000});
+    await _wait(tester);
+    expect(find.text('Paiement confirmé'), findsOneWidget);
+    await _tap(tester, 'Continuer');
+    expect(find.text('On cherche ton transporteur…'), findsOneWidget);
+    expect(find.textContaining('Aperçu'), findsNothing);
+    expect(store.course('mi1').serverStatus, MissionStatus.searching);
+
+    status = 'ACCEPTED';
+    rt.emit(RealtimeEvent.missionStatus, {'missionId': 'mi1', 'reference': 'MI-261201-4F7K', 'from': 'SEARCHING', 'to': 'ACCEPTED', 'actorType': 'DRIVER', 'at': _now});
+    await _wait(tester, 2400);
+    expect(find.text('Transporteur trouvé'), findsWidgets);
+    expect(find.text('Rodrigue Hounkpè'), findsOneWidget);
+
+    rt.emit(RealtimeEvent.missionLocation, {'missionId': 'mi1', 'lat': 6.5, 'lng': 2.5, 'target': 'PICKUP', 'distanceM': 12400, 'etaSeconds': 900});
+    await _wait(tester, 400);
+    expect(store.course('mi1').truck?.lat, 6.5);
+    expect(find.text('13 km restants'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('montant dû : la commande est bloquée, le reste se paie, puis tout est réglé', (tester) async {
+    var owed = 12000;
+    final server = _server(() => _mission(status: 'CLOSED', outstandingAmount: owed), listed: false)
+      ..on('POST', 'missions', (r, m) => FakeError(409, 'OUTSTANDING_BALANCE', details: {
+            'totalAmount': owed,
+            'missions': [
+              {'id': 'mi1', 'reference': 'MI-261201-4F7K', 'outstandingAmount': owed},
+            ],
+          }))
+      ..on('POST', 'missions/mi1/payments', (r, m) => _payment(purpose: 'BALANCE', amount: 12000))
+      ..on('POST', 'payments/p1/check', (r, m) => _payment(purpose: 'BALANCE', amount: 12000, status: 'PROCESSING'))
+      ..on('GET', 'payments/p1', (r, m) => _payment(purpose: 'BALANCE', amount: 12000, status: 'PROCESSING'));
+    final (store, rt, navigator) = await _open(tester, server);
+    store.update(() => store.draft.dropoff = Mock.arzeke);
+    server.on('POST', 'quotes', (r, m) => {
+          'id': 'q1',
+          'vehicleCategory': {'code': 'TRUCK_10T'},
+          'distanceM': 415000,
+          'durationS': 21600,
+          'price': 100000,
+          'priceMin': 90000,
+          'priceMax': 110000,
+          'discountAmount': 0,
+          'totalAmount': 100000,
+          'depositAmount': 50000,
+          'balanceAmount': 50000,
+          'expiresAt': DateTime.now().add(const Duration(minutes: 30)).toUtc().toIso8601String(),
+        });
+    await _run(tester, store.priceDraft());
+    navigator.pushNamed(R.cPaiement);
+    await _wait(tester);
+    await _tap(tester, 'Payer ${money(50000)}');
+
+    expect(find.text('Un montant reste dû'), findsOneWidget);
+    expect(find.text('MI-261201-4F7K'), findsOneWidget);
+    await _tap(tester, 'Payer ${money(12000)}');
+    expect(_body(server, 'POST', 'missions/mi1/payments'), containsPair('purpose', 'BALANCE'));
+
+    owed = 0;
+    rt.emit(RealtimeEvent.paymentStatus, {'paymentId': 'p1', 'missionId': 'mi1', 'reference': 'PAY-1', 'purpose': 'BALANCE', 'status': 'SUCCEEDED', 'amount': 12000});
+    await _wait(tester);
+    await _tap(tester, 'Continuer');
+    expect(find.text('Tout est réglé'), findsOneWidget);
+    expect(store.shipping.owed, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('ajustements : l’un accepté, l’autre refusé avec un motif ; code de livraison affiché', (tester) async {
+    var adjustments = [_adjustment('ad1'), _adjustment('ad2', type: 'WAITING', amount: 3000)];
+    final server = _server(() => _mission(status: 'IN_TRANSIT', deliveryCode: '4821', adjustments: adjustments))
+      ..on('POST', 'missions/mi1/adjustments/ad1/accept', (r, m) {
+        adjustments = [_adjustment('ad1', status: 'ACCEPTED_BY_SHIPPER'), adjustments[1]];
+        return adjustments[0];
+      })
+      ..on('POST', 'missions/mi1/adjustments/ad2/refuse', (r, m) {
+        adjustments = [adjustments[0], _adjustment('ad2', type: 'WAITING', amount: 3000, status: 'PENDING_ARBITRATION')];
+        return adjustments[1];
+      });
+    await _open(tester, server, route: R.cSuivi, args: 'mi1');
+    expect(find.text('Code de livraison'), findsOneWidget);
+    expect(find.byType(Dig), findsNWidgets(4));
+    expect(find.text('Frais imprévus à valider'), findsOneWidget);
+
+    await _tap(tester, 'Valider les frais imprévus');
+    expect(find.text('Surpoids'), findsOneWidget);
+    await tester.ensureVisible(find.text('Accepter').first);
+    await tester.tap(find.text('Accepter').first);
+    await _wait(tester);
+    expect(server.calls, contains('POST missions/mi1/adjustments/ad1/accept'));
+    expect(find.text('Accepté'), findsOneWidget);
+
+    await _tap(tester, 'Refuser');
+    await tester.enterText(find.byType(TextFormField).last, 'Le camion est arrivé en retard');
+    await tester.pump();
+    await _tap(tester, 'Envoyer le refus');
+    expect(_body(server, 'POST', 'missions/mi1/adjustments/ad2/refuse'), {'note': 'Le camion est arrivé en retard'});
+    expect(find.text('Rien à valider'), findsOneWidget);
+    expect(find.text('Arbitrage ILT'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('solde sur place avec le code du transporteur, confirmé par la relecture du paiement', (tester) async {
+    var paid = 'PROCESSING';
+    final server = _server(() => _mission(status: 'AT_DESTINATION', deliveryCode: '4821', balanceAmount: 58000, adjustmentsAmount: 8000, adjustments: [_adjustment('ad1', status: 'ACCEPTED_BY_SHIPPER')]))
+      ..on('POST', 'missions/mi1/payments', (r, m) => _payment(purpose: 'BALANCE', amount: 58000, widget: false))
+      ..on('GET', 'payments/p1', (r, m) => _payment(purpose: 'BALANCE', amount: 58000, status: paid, widget: false));
+    await _open(tester, server, route: R.cSolde, args: 'mi1');
+    expect(find.text('Payer ${money(58000)}'), findsOneWidget);
+    expect(find.text(kKkiapayFees), findsOneWidget);
+
+    await _tap(tester, 'Payer avec le code du transporteur');
+    await tester.enterText(find.byType(TextFormField), 'k7m2qx');
+    await tester.pump();
+    await _tap(tester, 'Payer ${money(58000)}');
+    final body = _body(server, 'POST', 'missions/mi1/payments');
+    expect(body['purpose'], 'BALANCE');
+    expect(body['shortCode'], 'K7M2QX');
+    expect(server.calls, isNot(contains('POST payments/p1/check')), reason: 'pas de widget : rien à vérifier');
+
+    // Sans événement temps réel, l'écran relit le paiement.
+    paid = 'SUCCEEDED';
+    await _wait(tester, 5000);
+    expect(find.text('Paiement confirmé'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('paiement refusé : réessayer ouvre une nouvelle tentative (nouvelle clé)', (tester) async {
+    var n = 0;
+    final server = _server(() => _mission(status: 'AT_DESTINATION', balanceAmount: 50000))
+      ..on('POST', 'missions/mi1/payments', (r, m) => _payment(id: 'p${++n}', purpose: 'BALANCE'))
+      ..on('POST', r'payments/p\d/check', (r, m) => _payment(id: 'p$n', purpose: 'BALANCE', status: 'PROCESSING'))
+      ..on('GET', r'payments/p\d', (r, m) => _payment(id: 'p$n', purpose: 'BALANCE', status: 'PROCESSING'));
+    final (_, rt, _) = await _open(tester, server, route: R.cSolde, args: 'mi1');
+    await _tap(tester, 'Payer ${money(50000)}');
+    rt.emit(RealtimeEvent.paymentStatus, {'paymentId': 'p1', 'missionId': 'mi1', 'reference': 'PAY-1', 'purpose': 'BALANCE', 'status': 'FAILED', 'amount': 50000, 'failureReason': 'solde insuffisant'});
+    await _wait(tester);
+    expect(find.text('Paiement refusé'), findsOneWidget);
+    expect(find.textContaining('solde insuffisant'), findsOneWidget);
+
+    await _tap(tester, 'Réessayer');
+    final keys = [for (final r in server.requests.where((r) => r.url.path.endsWith('missions/mi1/payments'))) r.headers['idempotency-key']];
+    expect(keys, hasLength(2));
+    expect(keys.toSet(), hasLength(2));
+    expect(find.text('Valide le paiement'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('relais ILT : annulation gratuite après l’aperçu du serveur', (tester) async {
+    final server = _server(() => _mission(status: 'AWAITING_DECISION'))
+      ..on('GET', 'missions/mi1/cancellation-preview', (r, m) => {'status': 'AWAITING_DECISION', 'cancellable': true, 'free': true, 'depositPaid': 50000, 'retainedAmount': 0, 'refundAmount': 50000})
+      ..on('POST', 'missions/mi1/cancel', (r, m) => _mission(status: 'CANCELLED'));
+    final (store, _, _) = await _open(tester, server, route: R.cRecherche, args: 'mi1');
+    expect(find.text('L’équipe ILT prend le relais'), findsWidgets);
+    await _tap(tester, 'Annuler gratuitement');
+    expect(find.text('Remboursé sur ton compte Mobile Money. Les frais KKiaPay payés ne sont pas remboursés.'), findsOneWidget);
+    await _tap(tester, 'Attente trop longue');
+    await _tap(tester, 'Annuler gratuitement');
+    expect(_body(server, 'POST', 'missions/mi1/cancel'), {'reason': 'WAIT_TOO_LONG'});
+    expect(store.course('mi1').serverStatus, MissionStatus.cancelled);
+    expect(find.text('Bonjour, Awa'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('fin de course : note envoyée, reçu PDF en préparation puis prêt, réclamation', (tester) async {
+    var busy = true;
+    final server = _server(() => _mission(status: 'DELIVERED', balanceAmount: 50000, timeline: {'balancePaidAt': _now, 'deliveredAt': _now}))
+      ..on('POST', 'missions/mi1/rating', (r, m) => {'id': 'r1', 'missionId': 'mi1', 'direction': 'SHIPPER_TO_DRIVER', 'score': 4, 'reasons': [], 'comment': null})
+      ..on('GET', 'missions/mi1/receipt', (r, m) {
+        if (busy) {
+          busy = false;
+          return const FakeError(409, 'RESOURCE_BUSY');
+        }
+        return {'kind': r.url.queryParameters['kind'], 'url': 'https://s/recu.pdf', 'expiresAt': _now};
+      })
+      ..on('GET', 'missions/mi1/disputes', (r, m) => [])
+      ..on('POST', 'missions/mi1/disputes', (r, m) => {'id': 'li1', 'reference': 'LI-261201-7K4P', 'missionId': 'mi1', 'status': 'OPEN', 'openedByRole': 'SHIPPER', 'description': 'x', 'createdAt': _now});
+    final (store, _, navigator) = await _open(tester, server, route: R.cNotation, args: 'mi1');
+    await _tap(tester, 'Envoyer ma note');
+    expect(_body(server, 'POST', 'missions/mi1/rating'), {'score': 5, 'reasons': ['PUNCTUAL', 'CAREFUL']});
+    expect(store.course('mi1').rating, 5);
+
+    navigator.pushNamed(R.cRecu, arguments: 'mi1');
+    await _wait(tester);
+    await _tap(tester, 'Reçu du solde (PDF)');
+    await _wait(tester, 2400);
+    expect(server.calls.where((c) => c == 'GET missions/mi1/receipt'), hasLength(2));
+    expect(server.requests.last.url.queryParameters['kind'], 'BALANCE');
+
+    await _tap(tester, 'Faire une réclamation');
+    await tester.enterText(find.byType(TextFormField), 'Deux cartons sont arrivés écrasés.');
+    await tester.pump();
+    await _tap(tester, 'Envoyer ma réclamation');
+    expect(_body(server, 'POST', 'missions/mi1/disputes'), {'description': 'Deux cartons sont arrivés écrasés.'});
+    await tester.pumpWidget(const SizedBox());
+  });
+}

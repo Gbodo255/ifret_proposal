@@ -199,6 +199,8 @@ class Course {
     this.depositAmount,
     this.outstandingAmount = 0,
     this.deliveryCode,
+    this.distanceM,
+    this.balanceAmount,
   });
 
   /// Course vide, montrée quand il n'y en a aucune (compte neuf) au lieu de planter.
@@ -221,6 +223,12 @@ class Course {
 
   /// Code de livraison donné par le serveur (de IN_TRANSIT au paiement du solde).
   String? deliveryCode;
+
+  /// Distance routière calculée par le serveur ; à défaut, estimée à vol d'oiseau.
+  int? distanceM;
+
+  /// Solde fixé par le serveur à l'arrivée à destination (ajustements compris).
+  int? balanceAmount;
 
   /// Dernière position connue du camion, et estimation d'arrivée.
   Place? truck;
@@ -250,9 +258,9 @@ class Course {
 
   int get deposit => depositAmount ?? price ~/ 2;
   int get total => price + adjustment;
-  int get balance => total - deposit;
+  int get balance => balanceAmount ?? total - deposit;
   String get route => '${from.city} → ${to.city}';
-  int get km => from.roadKmTo(to);
+  int get km => distanceM != null ? math.max(1, (distanceM! / 1000).round()) : from.roadKmTo(to);
 }
 
 class ChatLine {

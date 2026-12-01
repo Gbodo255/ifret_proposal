@@ -37,6 +37,20 @@ class ApiException implements Exception {
         'VERIFICATION_INCOMPLETE' => 'Le dossier est incomplet : ajoute les pièces manquantes.',
         'INVALID_STATUS_TRANSITION' => 'Le dossier ne peut plus être modifié pour l’instant.',
         'VALIDATION_FAILED' => 'Certaines informations ne sont pas valides.',
+        // Chargeur : commande, paiements, suivi, fin de course.
+        'OUTSTANDING_BALANCE' => 'Un montant reste dû sur une course passée. Règle-le avant de commander.',
+        'PAYMENT_NOT_DUE' || 'BALANCE_NOT_DUE' => 'Aucun paiement n’est attendu pour cette course pour l’instant.',
+        'INVALID_PAYMENT_QR' => 'Ce code n’est pas valable. Demande au transporteur un nouveau code.',
+        'PAYMENT_MODE_UNAVAILABLE' => 'Ce moyen de paiement n’est pas disponible pour le moment.',
+        'PAYMENT_IN_PROGRESS' => 'Un paiement est déjà en cours pour cette course.',
+        'PAYMENT_ALREADY_CONFIRMED' => 'Ce paiement est déjà confirmé.',
+        'PROVIDER_UNAVAILABLE' => 'KKiaPay ne répond pas. Réessaie dans un instant.',
+        'RESOURCE_BUSY' => 'Le reçu est en préparation. Réessaie dans quelques secondes.',
+        'MISSION_NOT_CANCELLABLE' => 'Cette course ne peut plus être annulée.',
+        'INVALID_MISSION_TRANSITION' || 'CONFLICT' => 'La course a changé d’étape entre-temps. Recharge et réessaie.',
+        'DISPUTE_ALREADY_OPEN' => 'Une réclamation est déjà ouverte pour cette course.',
+        'CLAIM_WINDOW_CLOSED' => 'Le délai de 48 h pour une réclamation est passé.',
+        'RATING_NOT_ALLOWED' => 'Cette course ne peut pas (ou plus) être notée.',
         _ => 'Une erreur est survenue. Réessaie dans un instant.',
       };
 

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../api/backend.dart' show MissionStatus;
 import '../../data/store.dart';
 import '../../routes.dart';
 import '../../theme/tokens.dart';
@@ -10,6 +11,7 @@ import '../../widgets/layout.dart';
 import '../../widgets/ui.dart';
 import '../chat.dart';
 import '../shared.dart';
+import 'course_live.dart';
 
 /// Ouvre une nouvelle demande, éventuellement avec un véhicule déjà choisi.
 void startRequest(BuildContext context, {Vehicle? vehicle}) {
@@ -18,19 +20,21 @@ void startRequest(BuildContext context, {Vehicle? vehicle}) {
   context.go(R.cTrajet);
 }
 
-/// Ouvre l'écran qui correspond à l'état d'une course.
+/// Ouvre l'écran qui correspond à l'état d'une course (en mode serveur, selon son statut exact).
 void openCourse(BuildContext context, Course course) => context.go(
-      switch (course.status) {
-        CourseStatus.searching => R.cRecherche,
-        CourseStatus.enRoute => R.cSuivi,
-        CourseStatus.arrived => R.cSolde,
-        _ => R.cRecu,
-      },
-      args: course.ref,
+      course.serverStatus != null
+          ? liveCourseRoute(course.serverStatus!)
+          : switch (course.status) {
+              CourseStatus.searching => R.cRecherche,
+              CourseStatus.enRoute => R.cSuivi,
+              CourseStatus.arrived => R.cSolde,
+              _ => R.cRecu,
+            },
+      args: course.id ?? course.ref,
     );
 
 /// Part du trajet parcourue, pour les barres de progression.
-double courseProgress(Course c) => switch (c.status) { CourseStatus.searching => 0, CourseStatus.enRoute => .49, _ => 1 };
+double courseProgress(Course c) => c.serverStatus != null ? liveProgress(c) : switch (c.status) { CourseStatus.searching => 0, CourseStatus.enRoute => .49, _ => 1 };
 
 Tone statusTone(CourseStatus s) => switch (s) { CourseStatus.delivered => Tone.neutral, CourseStatus.cancelled => Tone.warning, _ => Tone.primary };
 
@@ -56,6 +60,7 @@ class _ChargeurShellState extends State<ChargeurShell> {
       centerIcon: LucideIcons.plus,
       centerLabel: 'Nouvelle demande',
       onCenter: () => startRequest(context),
+      badges: [0, 0, context.store.unreadMessages, 0],
       pages: [
         _Accueil(onSeeAll: () => setState(() => _tab = 1)),
         const _Courses(),
@@ -74,6 +79,9 @@ class ActiveCourseCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final searching = course.status == CourseStatus.searching;
+    final unpaid = course.serverStatus == MissionStatus.pendingDeposit;
+    final eta = course.etaAt;
+    final remaining = course.remainingM == null ? null : (course.remainingM! / 1000).ceil();
     return AppCard(
       tone: CardTone.yellow,
       onTap: () => openCourse(context, course),
@@ -81,7 +89,7 @@ class ActiveCourseCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 10,
         children: [
-          Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Tag(course.status.label, tone: Tone.dark), Text(course.ref, style: Ts.small)]),
+          Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Tag(courseLabel(course), tone: Tone.dark), Flexible(child: Text(course.ref, style: Ts.small, overflow: TextOverflow.ellipsis))]),
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
@@ -89,7 +97,10 @@ class ActiveCourseCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(searching ? 'Recherche d’un transporteur' : 'Course en cours', style: Ts.small),
+                    Text(
+                      unpaid ? 'Acompte à payer' : (course.serverStatus == MissionStatus.awaitingDecision ? 'L’équipe ILT prend le relais' : (searching ? 'Recherche d’un transporteur' : 'Course en cours')),
+                      style: Ts.small,
+                    ),
                     Text(course.route, style: const TextStyle(fontSize: 20, height: 26 / 20, fontWeight: FontWeight.w600)),
                   ],
                 ),
@@ -103,19 +114,27 @@ class ActiveCourseCard extends StatelessWidget {
             alignment: WrapAlignment.spaceBetween,
             spacing: 12,
             children: [
-              Text(searching ? '${course.km} km à parcourir' : '${(course.km * courseProgress(course)).round()} km parcourus', style: Ts.small),
-              Text.rich(
-                TextSpan(
-                  text: switch (course.status) { CourseStatus.searching => 'Acompte payé · ', CourseStatus.arrived => 'Solde à payer · ', _ => 'Arrivée prévue à ' },
-                  children: [
-                    TextSpan(
-                      text: switch (course.status) { CourseStatus.searching => money(course.deposit), CourseStatus.arrived => money(course.balance), _ => '16:40' },
-                      style: Ts.b,
-                    ),
-                  ],
-                ),
+              Text(
+                searching ? '${course.km} km à parcourir' : (remaining != null ? '$remaining km restants' : '${(course.km * courseProgress(course)).round()} km parcourus'),
                 style: Ts.small,
               ),
+              if (course.serverStatus == null || searching || course.status == CourseStatus.arrived || eta != null)
+                Text.rich(
+                  TextSpan(
+                    text: switch (course.status) { CourseStatus.searching => unpaid ? 'Acompte à payer · ' : 'Acompte payé · ', CourseStatus.arrived => 'Solde à payer · ', _ => 'Arrivée prévue à ' },
+                    children: [
+                      TextSpan(
+                        text: switch (course.status) {
+                          CourseStatus.searching => money(course.deposit),
+                          CourseStatus.arrived => money(course.balance),
+                          _ => eta == null ? '16:40' : '${eta.hour.toString().padLeft(2, '0')}:${eta.minute.toString().padLeft(2, '0')}',
+                        },
+                        style: Ts.b,
+                      ),
+                    ],
+                  ),
+                  style: Ts.small,
+                ),
             ],
           ),
         ],
@@ -164,6 +183,24 @@ class _Accueil extends StatelessWidget {
           onTap: () => startRequest(context),
           children: const [Icon(LucideIcons.search), Expanded(child: Text('Où livrer ta marchandise ?')), Icon(LucideIcons.mapPinned)],
         ),
+        if (store.owedCourses.isNotEmpty || store.shipping.owed.isNotEmpty)
+          AppCard(
+            tone: CardTone.yellow,
+            onTap: () => context.go(R.cMontantDu),
+            child: const Row(
+              spacing: 12,
+              children: [
+                Ic(LucideIcons.triangleAlert, bg: Colors.white),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [Text('Un montant reste dû', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)), Text('Règle-le pour pouvoir commander à nouveau.', style: Ts.small)],
+                  ),
+                ),
+                Icon(LucideIcons.arrowRight),
+              ],
+            ),
+          ),
         if (active != null)
           ActiveCourseCard(active)
         else
@@ -231,7 +268,7 @@ class _Accueil extends StatelessWidget {
                 icon: LucideIcons.package,
                 title: course.ref,
                 subtitle: '${course.route} · ${course.date}',
-                trailing: Tag(course.status.label, tone: statusTone(course.status)),
+                trailing: Tag(courseLabel(course), tone: statusTone(course.status)),
                 onTap: () => openCourse(context, course),
               ),
           ],
@@ -259,7 +296,7 @@ class _CoursesState extends State<_Courses> {
     final active = courses.where((c) => c.status.active).toList();
     final done = courses.where((c) => !c.status.active).toList();
     if (_byAmount) done.sort((a, b) => b.total.compareTo(a.total));
-    final labels = ['Toutes · ${courses.length}', 'En cours · ${active.length}', 'Terminées · ${done.length}'];
+    final labels = ['Toutes · ${context.store.courseCount}', 'En cours · ${active.length}', 'Terminées · ${done.length}'];
     return ScreenBody(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
       top: TabHeader(
@@ -293,11 +330,14 @@ class _CoursesState extends State<_Courses> {
                         icon: LucideIcons.package,
                         title: course.route,
                         subtitle: '${course.ref} · ${course.date}',
-                        trailing: AmountState(course.status == CourseStatus.cancelled ? '—' : formatNumber(course.total), course.status.label, tone: statusTone(course.status)),
+                        trailing: AmountState(course.status == CourseStatus.cancelled ? '—' : formatNumber(course.total), courseLabel(course), tone: statusTone(course.status)),
                         onTap: () => openCourse(context, course),
                       ),
                   ],
                 ),
+              // Le serveur pagine : la suite se charge à la demande.
+              if (context.store.live && context.store.shipping.hasMore)
+                AsyncCta('Voir plus de courses', tone: CtaTone.outline, action: () => context.store.loadMoreCourses()),
             ],
           ),
         ),

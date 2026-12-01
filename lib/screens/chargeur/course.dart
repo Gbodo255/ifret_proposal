@@ -13,6 +13,8 @@ import '../../widgets/forms.dart';
 import '../../widgets/layout.dart';
 import '../../widgets/map.dart';
 import '../../widgets/ui.dart';
+import '../chat_entry.dart';
+import 'course_live.dart';
 import 'home.dart';
 
 // Vie d'une course côté chargeur : suivi, solde, reçu, annulation, adresses.
@@ -25,6 +27,7 @@ class SuiviScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final store = context.store;
+    if (store.live) return LiveSuiviScreen(courseRef: courseRef);
     final course = store.course(courseRef);
     final progress = courseProgress(course);
     final carrier = course.carrier.isEmpty ? 'Transporteur' : course.carrier;
@@ -82,7 +85,7 @@ class SuiviScreen extends StatelessWidget {
               ),
             ),
             IconBtn(LucideIcons.phone, label: 'Appeler $carrier', tone: IbTone.outline, onTap: () => callNumber(context, store.conversation('rodrigue').phone)),
-            IconBtn(LucideIcons.messageCircle, label: 'Écrire à $carrier', tone: IbTone.primary, onTap: () => context.go(R.chat, args: 'rodrigue')),
+            IconBtn(LucideIcons.messageCircle, label: 'Écrire à $carrier', tone: IbTone.primary, onTap: () => openMissionChat(context, course.id ?? course.ref)),
           ],
         ),
         AppCard(
@@ -117,6 +120,7 @@ class SoldeScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final store = context.store;
+    if (store.live) return LiveSoldeScreen(courseRef: courseRef);
     final course = store.course(courseRef);
     final account = store.accountOf(Role.chargeur);
     final carrier = course.carrier.isEmpty ? 'Le transporteur' : course.carrier.split(' ').first;
@@ -190,6 +194,7 @@ class RecuScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final store = context.store;
+    if (store.live) return LiveRecuScreen(courseRef: courseRef);
     // Sans course précise, on montre la dernière livrée.
     final course = courseRef == null ? (store.courses.where((c) => c.status == CourseStatus.delivered).firstOrNull ?? store.courses.first) : store.course(courseRef);
     final delivered = course.status == CourseStatus.delivered;
@@ -296,6 +301,7 @@ class _AnnulationScreenState extends State<AnnulationScreen> {
   @override
   Widget build(BuildContext context) {
     final store = context.store;
+    if (store.live) return LiveAnnulationScreen(courseRef: widget.courseRef);
     final course = store.course(widget.courseRef);
     // Barème repris de la maquette : montants à confirmer par ILT.
     final rate = switch (course.status) { CourseStatus.enRoute => 10, CourseStatus.arrived => 30, _ => 0 };
