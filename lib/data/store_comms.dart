@@ -68,8 +68,8 @@ class ChatTarget {
 
 /// Icône, écran et argument d'une notification du serveur, selon le rôle.
 ///
-/// Chargeur : la course concernée (`R.cCourse`). Transporteur : les offres pour une nouvelle
-/// mission, la mission sinon (`R.tMission`), les gains pour l'argent. Messages : la conversation
+/// Chargeur : la course concernée (`R.cCourse`). Transporteur : l'accueil (offres et mission
+/// en cours), les gains pour l'argent, le dossier pour les vérifications. Messages : la conversation
 /// ([ChatTarget]). Sans écran précis : l'accueil du rôle ([R.c] ou [R.t], argument : onglet).
 ({IconData icon, String route, Object? args}) notifTarget(Role role, String event, String? missionId) {
   final shipper = role == Role.chargeur;
@@ -95,10 +95,9 @@ class ChatTarget {
     if (missionId != null) return (icon: icon, route: R.cCourse, args: missionId);
     return (icon: icon, route: home, args: event == 'mission.amount_owed' ? 1 : 0);
   }
-  if (prefix == 'dispatch') return (icon: icon, route: R.tOffres, args: missionId);
   if (prefix == 'payout' || prefix == 'ledger') return (icon: icon, route: home, args: 2);
   if (prefix == 'verification' || prefix == 'document') return (icon: icon, route: R.tDossier, args: true);
-  if (missionId != null) return (icon: icon, route: R.tMission, args: missionId);
+  // Offres et mission en cours s'affichent sur l'accueil du transporteur.
   return (icon: icon, route: home, args: 0);
 }
 

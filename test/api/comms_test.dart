@@ -217,9 +217,9 @@ void main() {
     });
 
     test('transporteur : offres, mission, gains et dossier', () {
-      expect(notifTarget(Role.transporteur, 'dispatch.new_mission', 'mi1').route, R.tOffres);
-      expect(notifTarget(Role.transporteur, 'mission.cancelled_by_shipper', 'mi1').route, R.tMission);
-      expect(notifTarget(Role.transporteur, 'mission.cancelled_by_shipper', 'mi1').args, 'mi1');
+      expect(notifTarget(Role.transporteur, 'dispatch.new_mission', 'mi1').route, R.t);
+      expect(notifTarget(Role.transporteur, 'mission.cancelled_by_shipper', 'mi1').route, R.t);
+      expect(notifTarget(Role.transporteur, 'mission.cancelled_by_shipper', 'mi1').args, 0);
       expect(notifTarget(Role.transporteur, 'payout.paid', null).route, R.t);
       expect(notifTarget(Role.transporteur, 'payout.paid', null).args, 2);
       expect(notifTarget(Role.transporteur, 'verification.carrier.approved', null).route, R.tDossier);

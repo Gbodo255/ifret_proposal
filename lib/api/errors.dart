@@ -39,7 +39,8 @@ class ApiException implements Exception {
         'VALIDATION_FAILED' => 'Certaines informations ne sont pas valides.',
         // Chargeur : commande, paiements, suivi, fin de course.
         'OUTSTANDING_BALANCE' => 'Un montant reste dû sur une course passée. Règle-le avant de commander.',
-        'PAYMENT_NOT_DUE' || 'BALANCE_NOT_DUE' => 'Aucun paiement n’est attendu pour cette course pour l’instant.',
+        'PAYMENT_NOT_DUE' => 'Aucun paiement n’est attendu pour cette course pour l’instant.',
+        'BALANCE_NOT_DUE' => 'Le solde n’est pas encore payable : un ajustement attend une décision.',
         'INVALID_PAYMENT_QR' => 'Ce code n’est pas valable. Demande au transporteur un nouveau code.',
         'PAYMENT_MODE_UNAVAILABLE' => 'Ce moyen de paiement n’est pas disponible pour le moment.',
         'PAYMENT_IN_PROGRESS' => 'Un paiement est déjà en cours pour cette course.',
@@ -51,6 +52,19 @@ class ApiException implements Exception {
         'DISPUTE_ALREADY_OPEN' => 'Une réclamation est déjà ouverte pour cette course.',
         'CLAIM_WINDOW_CLOSED' => 'Le délai de 48 h pour une réclamation est passé.',
         'RATING_NOT_ALLOWED' => 'Cette course ne peut pas (ou plus) être notée.',
+        // Transporteur : conduite, missions, retraits.
+        'DRIVER_NOT_ELIGIBLE' => 'Tu ne peux pas encore passer en ligne.',
+        'MISSION_ALREADY_TAKEN' => 'Trop tard : un autre transporteur a pris cette mission.',
+        'MISSION_CONFLICT' => 'Tu as déjà une mission à ce moment-là.',
+        'NOT_AT_LOCATION' => 'Tu n’es pas encore sur place. Approche-toi de l’adresse.',
+        'PHOTOS_REQUIRED' => 'Ajoute les photos demandées avant de continuer.',
+        'ADJUSTMENT_TOO_HIGH' => 'Ce montant dépasse le plafond autorisé pour un ajustement.',
+        'INVALID_DELIVERY_CODE' => 'Code de livraison incorrect.',
+        'DELIVERY_CODE_LOCKED' => 'Code incorrect trop de fois. Appelle l’assistance ILT.',
+        'OUT_OF_SERVICE_AREA' => 'Tu es hors de la zone desservie par i-fret.',
+        'PAYOUT_BELOW_MINIMUM' => 'Le montant est sous le minimum de retrait.',
+        'INSUFFICIENT_BALANCE' => 'Ton solde ne suffit pas pour ce retrait.',
+        'PAYOUT_ACCOUNT_REQUIRED' => 'Ajoute d’abord un compte de versement Mobile Money.',
         _ => 'Une erreur est survenue. Réessaie dans un instant.',
       };
 

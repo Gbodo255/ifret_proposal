@@ -68,7 +68,11 @@ class ProfilTab extends StatelessWidget {
             ],
           ),
         ),
-        StatRow(c ? [('${store.courseCount}', 'courses'), ('$delivered', 'livrées'), (store.live ? '—' : '4,9', 'note reçue')] : const [('42', 'courses'), ('4,8', 'note'), ('98 %', 'à l’heure')]),
+        StatRow(c
+            ? [('${store.courseCount}', 'courses'), ('$delivered', 'livrées'), (store.live ? '—' : '4,9', 'note reçue')]
+            : store.live
+                ? [('${store.driving.doneTotal}', 'livrées'), ('${store.driving.upcoming.length}', 'à venir'), (formatNumber(store.driving.balance?.balance ?? 0), 'FCFA de solde')]
+                : const [('42', 'courses'), ('4,8', 'note'), ('98 %', 'à l’heure')]),
         Grp(
           c
               ? [
