@@ -1,8 +1,8 @@
 # Test manuel sur téléphone Android
 
-Ce document décrit le parcours complet d'une course sur de vrais téléphones, avec le serveur local (`ifret_backend_v2`), le vrai Firebase (SMS et push) et KKiaPay en mode sandbox.
+Ce document décrit le parcours complet d'une course sur de vrais téléphones, avec le serveur local (`ifret_backend_v2`), le vrai Firebase (SMS et push) et FedaPay en mode sandbox. KKiaPay reste possible en secours (section 7).
 
-Le parcours automatique (`test/api/backend_live_test.dart`, voir le README) se lance avant. Il vérifie le contrat HTTP. Ce test manuel vérifie le reste : les écrans, le widget KKiaPay, la carte, les photos, le QR et les notifications push.
+Le parcours automatique (`test/api/backend_live_test.dart`, voir le README) se lance avant. Il vérifie le contrat HTTP. Ce test manuel vérifie le reste : les écrans, la demande de paiement reçue sur le téléphone, la carte, les photos, le QR et les notifications push.
 
 ## 1. Ce qu'il faut
 
@@ -11,7 +11,8 @@ Le parcours automatique (`test/api/backend_live_test.dart`, voir le README) se l
 - **Firebase**, projet `ifret-39a7b`. Voir la section Firebase du README pour les empreintes SHA de l'app et l'activation de Phone Auth.
   - Numéro de test du chargeur : **+229 01 62 60 13 09**, code **142536**. Il est déclaré dans *Authentication → Méthode de connexion → Téléphone → Numéros de test*.
   - Pour le transporteur, ajouter un **second numéro de test** au même endroit (par exemple `+229 01 62 60 13 10` avec un code à 6 chiffres au choix). Un numéro de test n'envoie pas de SMS.
-- **KKiaPay sandbox** : un compte marchand KKiaPay, en mode test. Les clés se trouvent dans le tableau de bord, rubrique *Développeurs → Clés API*.
+- **FedaPay sandbox** : un compte marchand FedaPay, en mode test (*sandbox*). La clé secrète (`sk_sandbox_…`) se trouve dans le tableau de bord, rubrique *Développeurs → Clés API* ; le secret du webhook, dans *Développeurs → Webhooks*, une fois l'adresse du webhook déclarée (voir plus bas).
+- **KKiaPay sandbox**, seulement pour tester le secours : un compte marchand KKiaPay, en mode test.
 
 ## 2. Serveur local
 
@@ -26,7 +27,12 @@ FIREBASE_PROJECT_ID=ifret-39a7b
 FIREBASE_CLIENT_EMAIL=firebase-adminsdk-…@ifret-39a7b.iam.gserviceaccount.com
 FIREBASE_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n…\n-----END PRIVATE KEY-----\n"
 
-# KKiaPay sandbox (tableau de bord KKiaPay, mode test)
+# FedaPay sandbox (tableau de bord FedaPay, mode test) : agrégateur par défaut
+FEDAPAY_SECRET_KEY=sk_sandbox_…
+FEDAPAY_WEBHOOK_SECRET=wh_sandbox_…
+FEDAPAY_ENV=sandbox
+
+# KKiaPay sandbox, facultatif : secours (réglage payments.gateway = KKIAPAY)
 KKIAPAY_PUBLIC_KEY=…
 KKIAPAY_PRIVATE_KEY=…
 KKIAPAY_SECRET=…
@@ -36,7 +42,8 @@ KKIAPAY_SANDBOX=true
 Ces clés changent le comportement du serveur :
 
 - Avec les clés Firebase, le serveur vérifie les vrais jetons Firebase, refuse les jetons simulés `fake-phone:…` et envoie de vrais push.
-- Sans les clés KKiaPay, le serveur garde son faux KKiaPay : le widget s'ouvre, mais aucun paiement ne peut aboutir.
+- Sans la clé FedaPay, le serveur garde sa fausse passerelle FedaPay : la demande « part », mais aucun téléphone ne la reçoit et le paiement reste en cours.
+- Sans les clés KKiaPay, le secours KKiaPay reste simulé ; il ne sert que si le réglage `payments.gateway` vaut `KKIAPAY`.
 
 ### Lancement
 
@@ -53,7 +60,15 @@ curl http://IP_PC:3000/health              # database, redis et worker à "up"
 
 Si le téléphone n'arrive pas à joindre le PC, vérifier le pare-feu du PC : les ports 3000 et 9000 doivent être ouverts sur le réseau local.
 
-### Webhook KKiaPay
+### Webhook FedaPay
+
+Avec FedaPay, le serveur crée la transaction et envoie lui-même la demande de paiement sur le téléphone du payeur. FedaPay prévient ensuite le serveur par un webhook signé (en-tête `X-FEDAPAY-SIGNATURE`) ; le serveur relit toujours la transaction chez FedaPay avant d'écrire quoi que ce soit.
+
+FedaPay ne peut pas appeler `localhost`. Pour recevoir le webhook, exposer le port 3000 par un tunnel HTTPS public (cloudflared ou ngrok), puis déclarer `https://<tunnel>/api/v1/webhooks/payments/fedapay` dans le tableau de bord FedaPay (*Développeurs → Webhooks*). Recopier le secret affiché dans `FEDAPAY_WEBHOOK_SECRET`, puis relancer l'API.
+
+Sans webhook, le test reste possible : le worker relit le paiement chez FedaPay toutes les minutes (`payment.verify`), et le paiement se confirme quand même, avec un peu de retard.
+
+### Webhook KKiaPay (secours)
 
 KKiaPay ne peut pas appeler `localhost`. Ce n'est pas bloquant : à la fermeture du widget, l'app appelle `POST /payments/:id/check`, et le serveur relit alors la transaction chez KKiaPay. Le worker la relit aussi de lui-même (`payment.verify`).
 
@@ -102,11 +117,11 @@ flutter run -d <téléphone> \
 Le téléphone A est celui du chargeur, le téléphone B celui du transporteur.
 
 1. **Connexion du chargeur (A).** Créer un compte chargeur. Saisir le numéro sous la forme **01 62 60 13 09** (l'app ajoute +229), puis le code **142536**. Choisir un mot de passe et accepter les conditions. *Attendu :* l'accueil du chargeur s'affiche, et `GET /me` répond dans les journaux de l'API.
-2. **Devis, commande et acompte (A).** Choisir le départ et l'arrivée dans Cotonou, la marchandise, le poids et les options. Le prix s'affiche, puis on commande : la course passe en `PENDING_DEPOSIT`. Payer l'acompte dans le widget KKiaPay sandbox, avec un numéro de test KKiaPay (voir la section 6). *Attendu :* le widget se ferme, « paiement en cours de vérification » s'affiche, puis la course passe en recherche (`SEARCHING`). La notification `payment:status` est reçue.
+2. **Devis, commande et acompte (A).** Choisir le départ et l'arrivée dans Cotonou, la marchandise, le poids et les options. Le prix s'affiche, puis on commande : la course passe en `PENDING_DEPOSIT`. Sur l'écran de l'acompte, vérifier le montant, les frais de paiement estimés et le total. Choisir l'opérateur et saisir un numéro de test FedaPay (voir la section 6), puis payer. *Attendu :* l'écran d'attente annonce « Une demande de paiement de … a été envoyée au +229 … », avec le total facturé par le serveur (`chargedAmount`). Avec le numéro qui réussit, la course passe en recherche (`SEARCHING`) et la notification `payment:status` est reçue.
 3. **Transporteur (B).** Créer un compte transporteur avec le second numéro de test. Déclarer un véhicule de la catégorie proposée par le devis, ou plus grande, ajouter les pièces (photos prises sur place) et le compte de versement, puis envoyer le dossier. Dans le back-office, ouvrir `/validations`, prendre le dossier, approuver chaque pièce, puis le dossier. *Attendu :* le dossier apparaît comme validé dans l'app. Au retour sur l'accueil, l'app attribue le véhicule validé au transporteur, et le message « Aucun véhicule validé ne t'est attribué » disparaît. Passer en ligne : l'offre de la course de l'étape 2 arrive (`dispatch:request`). L'accepter.
 4. **Suivi en direct (A).** *Attendu :* la course passe en `TO_PICKUP`, la fiche du transporteur s'affiche, et le camion bouge sur la carte au rythme des positions de B. Ouvrir le chat de la course et échanger un message dans chaque sens, éventuellement avec une photo.
 5. **Chargement (B).** Toucher « Je suis arrivé » au chargement. Si l'erreur `NOT_AT_LOCATION` apparaît, voir le réglage de géorepérage. Prendre au moins 2 photos du chargement. Déclarer un ajustement (attente ou manutention, avec une photo). Le chargeur (A) l'accepte. Partir : la course passe en `IN_TRANSIT`. *Attendu :* le chargeur voit le code de livraison à 4 chiffres.
-6. **Destination (B).** Toucher « Je suis arrivé » à destination, puis afficher le QR du solde. Le chargeur (A) le scanne, ou saisit le code court, et paie le solde dans le widget KKiaPay (`BALANCE_PAID`). B saisit le code de livraison : la course passe en `DELIVERED`.
+6. **Destination (B).** Toucher « Je suis arrivé » à destination, puis afficher le QR du solde. Le chargeur (A) le scanne, ou saisit le code court, choisit l'opérateur et le numéro à débiter, puis paie le solde (`BALANCE_PAID`). B saisit le code de livraison : la course passe en `DELIVERED`.
 7. **Clôture.** Chacun note l'autre. Le chargeur ouvre le reçu PDF : le lien s'ouvre dans le navigateur du téléphone. Le transporteur voit ses gains. Une fois le délai `settlements.hold_minutes` écoulé, il demande un retrait. *Attendu :* le retrait apparaît dans `/reversements` du back-office.
 8. **Push en arrière-plan.** Mettre l'app en arrière-plan, ou verrouiller le téléphone, sur A puis sur B. Depuis l'autre téléphone ou le back-office, déclencher un événement : message de chat, réponse de l'assistance, nouvelle offre ou changement de statut. *Attendu :* la notification push arrive, et la toucher ouvre le bon écran.
 
@@ -118,11 +133,21 @@ Le téléphone A est celui du chargeur, le téléphone B celui du transporteur.
 - **Code de livraison faux trois fois.** *Attendu :* il reste 2 essais, puis 1, puis la livraison est bloquée (`DELIVERY_CODE_LOCKED`) et le back-office reçoit une alerte. La suite de la course est gérée par l'équipe.
 - **Coupure réseau.** Passer le téléphone du transporteur en mode avion pendant une course, puis le reconnecter. *Attendu :* les positions accumulées partent par `POST /driver/locations`, le socket se reconnecte, et les deux écrans se rechargent. Faire le même test sur le téléphone du chargeur : le suivi reprend sans relancer l'app.
 
-## 6. Numéros de test KKiaPay
+## 6. Numéros de test FedaPay
 
-Ni le SDK Flutter (`kkiapay_flutter_sdk` 1.3.4, dans `~/.pub-cache`) ni sa documentation ne donnent de numéros de test. On les prend dans le tableau de bord KKiaPay en mode sandbox, ou dans la documentation développeur de KKiaPay (rubrique sur les tests en sandbox). Il y a un numéro qui réussit et un numéro qui échoue pour chaque opérateur (MTN, Moov). En sandbox, aucun argent réel n'est débité.
+En sandbox, FedaPay accepte deux numéros, **64000001** et **66000001** : le paiement réussit. Tous les autres numéros échouent. Aucun argent réel n'est débité, et aucun SMS ni demande n'arrive sur un vrai téléphone.
+
+Dans l'app, le numéro se saisit au format à 10 chiffres (par exemple **01 64 00 00 01**) ; c'est l'adaptateur FedaPay du serveur qui le transmet à FedaPay au format attendu par la sandbox.
 
 Les tester tous les deux :
 
-- avec le numéro qui réussit, la course passe en `SEARCHING` ;
-- avec le numéro qui échoue, l'app affiche l'échec et propose de réessayer. Le nouvel essai crée un nouveau paiement : la clé d'idempotence change à chaque essai.
+- avec un numéro qui réussit, la course passe en `SEARCHING` ;
+- avec un autre numéro, l'app affiche « Paiement refusé » et propose de réessayer ou de changer de moyen de paiement (retour au formulaire). Le nouvel essai crée un nouveau paiement : la clé d'idempotence change à chaque essai.
+
+## 7. Secours KKiaPay
+
+Le serveur passe à KKiaPay quand le réglage `payments.gateway` vaut `KKIAPAY` (back-office). Le paiement revient alors avec un `widget` : l'app ouvre le widget KKiaPay comme avant (voir [kkiapay-sdk.md](kkiapay-sdk.md)), et ses frais s'ajoutent de son côté.
+
+Ni le SDK Flutter (`kkiapay_flutter_sdk` 1.3.4, dans `~/.pub-cache`) ni sa documentation ne donnent de numéros de test. On les prend dans le tableau de bord KKiaPay en mode sandbox, ou dans la documentation développeur de KKiaPay (rubrique sur les tests en sandbox). Il y a un numéro qui réussit et un numéro qui échoue pour chaque opérateur (MTN, Moov). En sandbox, aucun argent réel n'est débité.
+
+Avec le numéro qui réussit, la course passe en `SEARCHING` ; avec celui qui échoue, l'app affiche l'échec et propose de réessayer.

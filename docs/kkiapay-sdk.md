@@ -1,4 +1,6 @@
-# Paiement KKiaPay dans l'app
+# Paiement KKiaPay dans l'app (secours)
+
+> **Secours seulement.** FedaPay est l'agrégateur par défaut : le serveur envoie lui-même la demande de paiement sur le téléphone du payeur, et le paiement revient sans `widget` (voir la section « Paiements » du README). Ce qui suit ne sert que lorsque le serveur est réglé sur KKiaPay (`payments.gateway = KKIAPAY`) et que le paiement revient avec un `widget`. Le code (`lib/services/kkiapay.dart`) et la dépendance `kkiapay_flutter_sdk` sont gardés pour ce cas.
 
 Paquet retenu : `kkiapay_flutter_sdk` 1.3.4 (widget `KKiaPay`, une WebView qui charge le widget web de KKiaPay).
 

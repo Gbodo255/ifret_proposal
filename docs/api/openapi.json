@@ -8170,6 +8170,21 @@
         ]
       }
     },
+    "/api/v1/webhooks/payments/fedapay": {
+      "post": {
+        "operationId": "WebhooksController_fedapay_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "FedaPay notification (header x-fedapay-signature); status read again from FedaPay before any write",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
     "/api/v1/webhooks/payments/kkiapay": {
       "post": {
         "operationId": "WebhooksController_kkiapay_v1",
@@ -9087,7 +9102,8 @@
               "type": "string",
               "enum": [
                 "GATEWAY",
-                "MANUAL"
+                "MANUAL",
+                "PAYOUT"
               ]
             }
           },
@@ -14552,6 +14568,11 @@
               ]
             }
           },
+          "paymentFeeRate": {
+            "type": "number",
+            "example": 0.015,
+            "description": "Rate of the payment fees the server adds on top of an amount (estimate to show before paying; the payment gives the exact chargedAmount). 0 when the fees are not added by the server."
+          },
           "verificationTargetHours": {
             "type": "number"
           },
@@ -14571,6 +14592,7 @@
           "quoteTtlMinutes",
           "maxScheduleDays",
           "enabledOperators",
+          "paymentFeeRate",
           "verificationTargetHours",
           "requiredDocuments",
           "supportPhone",
@@ -16537,7 +16559,8 @@
           "gateway": {
             "type": "string",
             "enum": [
-              "KKIAPAY"
+              "KKIAPAY",
+              "FEDAPAY"
             ]
           },
           "gatewayTransactionId": {
@@ -16645,7 +16668,8 @@
             "type": "string",
             "enum": [
               "GATEWAY",
-              "MANUAL"
+              "MANUAL",
+              "PAYOUT"
             ]
           },
           "gatewayRefundId": {
@@ -17472,7 +17496,8 @@
           "gateway": {
             "type": "string",
             "enum": [
-              "KKIAPAY"
+              "KKIAPAY",
+              "FEDAPAY"
             ]
           },
           "gatewayTransactionId": {
@@ -20520,12 +20545,27 @@
           },
           "amount": {
             "type": "number",
-            "description": "XOF, without KKiaPay fees."
+            "description": "XOF due, without the payment fees."
+          },
+          "customerFee": {
+            "type": "number",
+            "description": "Payment fees added by the server for the shipper (FedaPay: payments.fedapay_fee_rate); 0 with KKiaPay, whose fees come on top on its side."
+          },
+          "chargedAmount": {
+            "type": "number",
+            "description": "XOF asked on the phone: amount + customerFee. Show this total to the payer."
           },
           "gatewayFee": {
             "type": "number",
             "nullable": true,
-            "description": "KKiaPay fees paid by the shipper, once confirmed."
+            "description": "Fees reported by the aggregator, once confirmed."
+          },
+          "gateway": {
+            "type": "string",
+            "enum": [
+              "FEDAPAY",
+              "KKIAPAY"
+            ]
           },
           "operator": {
             "type": "string",
@@ -20576,7 +20616,7 @@
           },
           "widget": {
             "nullable": true,
-            "description": "WIDGET mode, while the payment waits: open the KKiaPay module with these values. The status comes from payment:status, never from the module.",
+            "description": "KKiaPay WIDGET mode only, while the payment waits: open the KKiaPay module with these values. Null with FedaPay: the request is already on the payer's phone. The status comes from payment:status, never from the app.",
             "type": "object",
             "allOf": [
               {
@@ -20591,7 +20631,10 @@
           "missionId",
           "purpose",
           "amount",
+          "customerFee",
+          "chargedAmount",
           "gatewayFee",
+          "gateway",
           "operator",
           "phone",
           "channel",
@@ -21377,7 +21420,8 @@
             "type": "string",
             "enum": [
               "GATEWAY",
-              "MANUAL"
+              "MANUAL",
+              "PAYOUT"
             ]
           },
           "payerUserId": {
@@ -21569,7 +21613,8 @@
           "gateway": {
             "type": "string",
             "enum": [
-              "KKIAPAY"
+              "KKIAPAY",
+              "FEDAPAY"
             ]
           },
           "status": {
