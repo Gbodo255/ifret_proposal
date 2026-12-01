@@ -24,7 +24,7 @@ class ApiException implements Exception {
         'SMS_FAILED' => 'Le code n’a pas pu être envoyé. Réessaie dans un instant.',
         'PASSWORD_TOO_WEAK' => 'Le mot de passe doit compter au moins 8 caractères.',
         'LEGAL_ACCEPTANCE_REQUIRED' => 'Accepte les conditions d’utilisation pour continuer.',
-        'RATE_LIMITED' => 'Trop de demandes. Patiente un instant.',
+        'RATE_LIMITED' => _retryLater,
         'CITY_NOT_SERVED' => 'i-fret n’est pas encore ouvert dans cette ville.',
         'FORBIDDEN_GOODS' => 'Cette marchandise ne peut pas être transportée par i-fret.',
         'NO_VEHICLE_FOR_LOAD' => 'Aucun véhicule ne peut porter cette charge.',
@@ -67,6 +67,23 @@ class ApiException implements Exception {
         'PAYOUT_ACCOUNT_REQUIRED' => 'Ajoute d’abord un compte de versement Mobile Money.',
         _ => 'Une erreur est survenue. Réessaie dans un instant.',
       };
+
+  /// `details.retryAfterSeconds` du serveur, quand il le donne.
+  int? get retryAfterSeconds {
+    final d = details;
+    final v = d is Map ? d['retryAfterSeconds'] : null;
+    return v is num ? v.ceil() : null;
+  }
+
+  String get _retryLater {
+    final s = retryAfterSeconds;
+    if (s == null || s <= 0) return 'Trop de demandes. Patiente un instant.';
+    if (s < 60) return 'Trop de demandes. Réessaie dans $s s.';
+    final m = (s / 60).ceil();
+    if (m < 60) return 'Trop de demandes. Réessaie dans $m min.';
+    final h = (m / 60).ceil();
+    return 'Trop de demandes. Réessaie dans $h h.';
+  }
 
   @override
   String toString() => 'ApiException($status, $code, $message)';

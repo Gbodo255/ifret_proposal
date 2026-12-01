@@ -90,4 +90,12 @@ void main() {
     expect(seen.headers['host'], 'minio:9000');
     expect(seen.method, 'PUT');
   });
+
+  test('trop de demandes : le délai du serveur est affiché', () {
+    ApiException limited(Object? details) => ApiException(429, 'RATE_LIMITED', '', details: details);
+    expect(limited(null).userMessage, 'Trop de demandes. Patiente un instant.');
+    expect(limited({'retryAfterSeconds': 42}).userMessage, 'Trop de demandes. Réessaie dans 42 s.');
+    expect(limited({'retryAfterSeconds': 700}).userMessage, 'Trop de demandes. Réessaie dans 12 min.');
+    expect(limited({'retryAfterSeconds': 3700}).userMessage, 'Trop de demandes. Réessaie dans 2 h.');
+  });
 }
