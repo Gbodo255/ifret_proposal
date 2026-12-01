@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart' show DateUtils;
 import 'package:flutter/widgets.dart';
 import 'package:image_picker/image_picker.dart' show XFile;
@@ -9,6 +10,7 @@ import '../api/backend.dart';
 import '../api/phone_auth.dart';
 import '../api/realtime.dart';
 import '../routes.dart';
+import '../services/push.dart';
 import 'models.dart';
 
 export 'models.dart';
@@ -287,7 +289,8 @@ class AppStore extends ChangeNotifier {
     ],
   };
   List<Notif> notifsOf(Role r) => _notifs[r]!;
-  int unreadNotifs(Role r) => notifsOf(r).where((n) => n.unread).length;
+  /// Non lues : le compteur du serveur s'il est connu (la liste n'en montre qu'une page).
+  int unreadNotifs(Role r) => (live && r == role ? comms.unreadNotifications : null) ?? notifsOf(r).where((n) => n.unread).length;
 
   void _notify(Role to, IconData icon, String title, String text, String route) =>
       _notifs[to]!.insert(0, Notif('Aujourd’hui', icon, title, text, _hhmm(), route, unread: true));

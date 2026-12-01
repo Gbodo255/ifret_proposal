@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../api/backend.dart' show ApiException;
+import 'package:url_launcher/url_launcher.dart';
+
+import '../api/backend.dart' show ApiException, LatLng, ReportDto, ReportStatus, carrierReportCategories, shipperReportCategories;
 import '../data/store.dart';
 import '../routes.dart';
 import '../services/device.dart';
@@ -11,6 +13,7 @@ import '../widgets/extras.dart';
 import '../widgets/forms.dart';
 import '../widgets/layout.dart';
 import '../widgets/ui.dart';
+import 'chat_entry.dart';
 
 // Écrans identiques pour les deux rôles, au contenu près : profil, compte, paramètres,
 // notifications, aide, signalement et notation.
@@ -357,7 +360,12 @@ class ParametresScreen extends StatelessWidget {
           icon: icon,
           title: title,
           subtitle: subtitle,
-          trailing: Sw(value: store.settings[key]!, label: title, onChanged: (v) => store.update(() => store.settings[key] = v)),
+          trailing: Sw(
+            value: store.settings[key]!,
+            label: title,
+            // Notifications de l'application : le jeton push est envoyé ou retiré du serveur.
+            onChanged: (v) => key == 'push' ? store.setPushEnabled(v).catchError((Object _) {}) : store.update(() => store.settings[key] = v),
+          ),
         );
     Widget link(IconData icon, String title, {String? subtitle, String? value, VoidCallback? onTap}) =>
         SetRow(icon: icon, title: title, subtitle: subtitle, value: value, chevron: onTap != null, onTap: onTap);
@@ -419,7 +427,7 @@ class ParametresScreen extends StatelessWidget {
                   if (app != null) store.update(() => store.navApp = app);
                 },
               ),
-            link(LucideIcons.scrollText, 'Conditions et confidentialité', onTap: () => context.go(R.conditions)),
+            link(LucideIcons.scrollText, 'Conditions et confidentialité', onTap: () => context.go(store.live ? R.legal : R.conditions)),
           ]),
         ),
         Padding(
@@ -518,8 +526,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   trailing: TimeDot(n.time, unread: n.unread),
                   onTap: () {
                     store.markRead(widget.role, [n]);
-                    // Une notification qui renvoie à l'accueil ferme simplement la liste.
-                    n.route == R.t || n.route == R.c ? Navigator.maybePop(context) : context.go(n.route);
+                    openNotif(context, n);
                   },
                 ),
             ]),
@@ -587,7 +594,7 @@ class _AideScreenState extends State<AideScreen> {
                   spacing: 8,
                   children: [
                     Expanded(child: Cta('Appeler', tone: CtaTone.dark, icon: LucideIcons.phone, height: 44, fontSize: 14, onTap: () => callNumber(context, kAssistancePhone))),
-                    Expanded(child: Cta('Écrire', tone: CtaTone.white, icon: LucideIcons.messageCircle, height: 44, fontSize: 14, onTap: () => context.go(R.chat, args: c ? 'ilt' : 'ilt-t'))),
+                    Expanded(child: Cta('Écrire', tone: CtaTone.white, icon: LucideIcons.messageCircle, height: 44, fontSize: 14, onTap: () => openSupportChat(context))),
                   ],
                 ),
               ),
@@ -627,10 +634,34 @@ class _AideScreenState extends State<AideScreen> {
                     ),
                 ]),
         ),
+        Labeled(
+          'Suivi et documents',
+          child: Grp([
+            SetRow(icon: LucideIcons.triangleAlert, title: 'Mes signalements', subtitle: 'Leur suivi par l’équipe ILT', chevron: true, onTap: () => context.go(c ? R.cSignalements : R.tSignalements)),
+            SetRow(icon: LucideIcons.scrollText, title: 'Conditions et confidentialité', chevron: true, onTap: () => context.go(context.store.live ? R.legal : R.conditions)),
+          ]),
+        ),
       ],
     );
   }
 }
+
+/// Libellé et icône de chaque catégorie de signalement du serveur.
+const _reportKinds = {
+  'GOODS_DAMAGED': ('Marchandise abîmée', LucideIcons.packageX),
+  'MISSING_PACKAGE': ('Colis manquant', LucideIcons.package),
+  'MAJOR_DELAY': ('Retard important', LucideIcons.clock),
+  'PAYMENT_ISSUE': ('Problème de paiement', LucideIcons.banknote),
+  'DRIVER_BEHAVIOR': ('Comportement du transporteur', LucideIcons.user),
+  'VEHICLE_BREAKDOWN': ('Panne du véhicule', LucideIcons.triangleAlert),
+  'ACCIDENT': ('Accident', LucideIcons.circleAlert),
+  'ROAD_DELAY': ('Retard sur la route', LucideIcons.clock),
+  'RECIPIENT_ABSENT': ('Destinataire absent', LucideIcons.user),
+  'GOODS_REFUSED': ('Marchandise refusée', LucideIcons.packageX),
+  'OTHER': ('Autre problème', LucideIcons.circleQuestionMark),
+};
+
+(String, IconData) _reportKind(String category) => _reportKinds[category] ?? ('Autre problème', LucideIcons.circleQuestionMark);
 
 /// Signalement d'un problème à ILT.
 class SignalementScreen extends StatefulWidget {
@@ -661,10 +692,35 @@ class _SignalementScreenState extends State<SignalementScreen> {
   int _kind = 2;
   String _text = '';
   bool _tried = false;
+  bool _withLocation = true;
   final _photos = <String>[];
+
+  /// Envoi au serveur : photos, position si elle est connue et acceptée, puis la référence SIG-….
+  Future<void> _sendLive() async {
+    final store = context.store;
+    final categories = widget.role.isChargeur ? shipperReportCategories : carrierReportCategories;
+    LatLng? location;
+    if (_withLocation) {
+      final here = store.here ?? (await locate()).$2;
+      if (here != null) location = LatLng(here.lat, here.lng);
+    }
+    final ReportDto? report;
+    try {
+      report = await store.sendReport(widget.role, category: categories[_kind], description: _text, photos: List.of(_photos), location: location);
+    } on ApiException {
+      rethrow;
+    } catch (_) {
+      if (mounted) toast(context, 'Une photo n’a pas pu être lue. Retire-la et réessaie.');
+      return;
+    }
+    if (!mounted) return;
+    toast(context, report == null ? 'Signalement envoyé.' : 'Signalement ${report.reference} envoyé. ILT te recontacte très vite.');
+    Navigator.maybePop(context);
+  }
 
   @override
   Widget build(BuildContext context) {
+    final live = context.store.live;
     final kinds = widget.role.isChargeur ? _chargeur : _transporteur;
     final error = _tried ? requiredError(_text, 'Explique ce qui se passe pour qu’ILT puisse t’aider.') : null;
     Widget kind(int i) => Expanded(
@@ -690,15 +746,20 @@ class _SignalementScreenState extends State<SignalementScreen> {
             setState(() => _tried = true);
             return _text.trim().isNotEmpty;
           },
-          action: () {
-            toast(context, 'Signalement envoyé. ILT te recontacte très vite.');
-            Navigator.maybePop(context);
-          },
+          action: live
+              ? _sendLive
+              : () {
+                  toast(context, 'Signalement envoyé. ILT te recontacte très vite.');
+                  Navigator.maybePop(context);
+                },
         ),
-        LinkBtn('Appeler l’assistance', icon: LucideIcons.phone, onTap: () => callNumber(context, kAssistancePhone)),
+        if (live)
+          LinkBtn('Mes signalements', icon: LucideIcons.listOrdered, onTap: () => context.go(widget.role.isChargeur ? R.cSignalements : R.tSignalements))
+        else
+          LinkBtn('Appeler l’assistance', icon: LucideIcons.phone, onTap: () => callNumber(context, kAssistancePhone)),
       ],
       children: [
-        Heading('Que se passe-t-il ?', sub: widget.role.isChargeur ? 'ILT est prévenu tout de suite et te recontacte.' : 'Mission IFR-2611-0042 · ILT est prévenu tout de suite, le chargeur aussi.'),
+        Heading('Que se passe-t-il ?', sub: widget.role.isChargeur || live ? 'ILT est prévenu tout de suite et te recontacte.' : 'Mission IFR-2611-0042 · ILT est prévenu tout de suite, le chargeur aussi.'),
         Column(
           spacing: 10,
           children: [
@@ -718,10 +779,147 @@ class _SignalementScreenState extends State<SignalementScreen> {
           spacing: 8,
           children: [const Text('Photos (facultatif)', style: Ts.b), PhotoStrip(_photos, max: 4, onChanged: () => setState(() {}))],
         ),
-        const Padding(padding: EdgeInsets.symmetric(horizontal: 4), child: InfoRow(LucideIcons.locateFixed, 'Ta position est jointe au signalement.')),
+        if (live)
+          Grp([
+            SetRow(
+              icon: LucideIcons.locateFixed,
+              title: 'Joindre ma position',
+              subtitle: 'Aide ILT à te situer',
+              trailing: Sw(value: _withLocation, label: 'Joindre ma position', onChanged: (v) => setState(() => _withLocation = v)),
+            ),
+          ])
+        else
+          const Padding(padding: EdgeInsets.symmetric(horizontal: 4), child: InfoRow(LucideIcons.locateFixed, 'Ta position est jointe au signalement.')),
       ],
     );
   }
+}
+
+/// Mes signalements : référence, catégorie, statut et réponse de l'équipe ILT.
+class SignalementsScreen extends StatefulWidget {
+  const SignalementsScreen(this.role, {super.key});
+  final Role role;
+
+  @override
+  State<SignalementsScreen> createState() => _SignalementsScreenState();
+}
+
+class _SignalementsScreenState extends State<SignalementsScreen> {
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      try {
+        await context.store.loadReports(widget.role);
+      } on ApiException catch (e) {
+        if (mounted) setState(() => _error = e.userMessage);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = context.store;
+    final reports = store.comms.reports;
+    (String, Tone) status(ReportStatus s) => switch (s) {
+          ReportStatus.open => ('Reçu', Tone.neutral),
+          ReportStatus.inProgress => ('En cours', Tone.warning),
+          ReportStatus.resolved => ('Résolu', Tone.success),
+          ReportStatus.unknown => ('Reçu', Tone.neutral),
+        };
+    return Screen(
+      top: const TopBar('Mes signalements'),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+      foot: [Cta('Signaler un problème', tone: CtaTone.dark, icon: LucideIcons.triangleAlert, onTap: () => context.go(widget.role.isChargeur ? R.cSignalement : R.tSignalement))],
+      children: [
+        if (!store.live)
+          const EmptyCard(LucideIcons.triangleAlert, 'Aucun signalement', 'Tes signalements et leur suivi apparaîtront ici.')
+        else if (!store.comms.reportsLoaded)
+          _error == null ? const SkeletonList() : EmptyCard(LucideIcons.wifiOff, 'Signalements indisponibles', _error!)
+        else if (reports.isEmpty)
+          const EmptyCard(LucideIcons.triangleAlert, 'Aucun signalement', 'Si un problème survient, signale-le : l’équipe ILT te recontacte.')
+        else
+          Grp([
+            for (final r in reports)
+              SetRow(
+                icon: _reportKind(r.category).$2,
+                title: _reportKind(r.category).$1,
+                badge: Tag(status(r.status).$1, tone: status(r.status).$2, height: 22),
+                subtitle: '${r.reference} · ${shortTime(r.createdAt)}\n${r.description}${r.resolutionNote == null ? '' : '\nRéponse d’ILT : ${r.resolutionNote}'}',
+                roomy: true,
+              ),
+          ]),
+      ],
+    );
+  }
+}
+
+/// Ouvre un lien dans le navigateur du téléphone.
+Future<void> _openLink(BuildContext context, String url) async {
+  if (inTest) return;
+  final messenger = ScaffoldMessenger.of(context);
+  var opened = false;
+  try {
+    opened = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+  } catch (_) {}
+  if (!opened) messenger.showSnackBar(const SnackBar(content: Text('Impossible d’ouvrir le document.')));
+}
+
+/// Conditions d'utilisation et politique de confidentialité en vigueur (`/legal/*/current`).
+class LegalScreen extends StatefulWidget {
+  const LegalScreen({super.key});
+
+  @override
+  State<LegalScreen> createState() => _LegalScreenState();
+}
+
+class _LegalScreenState extends State<LegalScreen> {
+  final _versions = <String, String>{};
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final store = context.store;
+      if (!store.live) return;
+      for (final type in ['terms', 'privacy']) {
+        try {
+          final doc = await store.legalDocument(type);
+          if (mounted) setState(() => _versions[type] = 'Version ${doc.version}${doc.publishedAt == null ? '' : ' · ${shortTime(doc.publishedAt!)}'}');
+        } on ApiException {
+          // La version reste inconnue ; l'appui réessaie.
+        }
+      }
+    });
+  }
+
+  /// Le lien du texte ne vaut que quelques minutes : il est redemandé à chaque ouverture.
+  Future<void> _open(String type) async {
+    final store = context.store;
+    if (!store.live) return context.go(R.conditions);
+    try {
+      final doc = await store.legalDocument(type);
+      if (mounted) await _openLink(context, doc.contentUrl);
+    } on ApiException catch (e) {
+      if (mounted) toast(context, e.userMessage);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Screen(
+        top: const TopBar('Conditions et confidentialité'),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+        children: [
+          const Sub('Les versions en vigueur, telles que tu les as acceptées à l’inscription ou depuis leur dernière mise à jour.'),
+          Grp([
+            SetRow(icon: LucideIcons.scrollText, title: 'Conditions d’utilisation', subtitle: _versions['terms'], chevron: true, onTap: () => _open('terms')),
+            SetRow(icon: LucideIcons.lock, title: 'Politique de confidentialité', subtitle: _versions['privacy'], chevron: true, onTap: () => _open('privacy')),
+          ]),
+        ],
+      );
 }
 
 /// Fin de course : confirmation et note de l'autre partie.
