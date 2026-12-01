@@ -18,8 +18,10 @@ import 'screens/onboarding.dart';
 import 'screens/shared.dart';
 import 'screens/splash.dart';
 import 'screens/transporteur/home.dart';
+import 'screens/transporteur/home_live.dart';
 import 'screens/transporteur/inscription.dart';
 import 'screens/transporteur/mission.dart';
+import 'screens/transporteur/mission_live.dart';
 import 'services/device.dart';
 import 'theme/tokens.dart';
 import 'widgets/extras.dart';
@@ -130,15 +132,20 @@ class _IfretAppState extends State<IfretApp> {
             R.tDossier: (context) => TDossierScreen(editing: context.arg<bool>() ?? false),
             R.tAttente: (_) => const TAttenteScreen(),
             R.t: (context) => TransporteurShell(initialTab: context.arg<int>() ?? 0),
-            R.tMission: (_) => const TMissionScreen(),
+            R.tMission: (context) => TMissionScreen(dispatchId: context.arg<String>()),
             R.tChargement: (_) => const TChargementScreen(),
             R.tArrivee: (_) => const TArriveeScreen(),
             R.tLivraison: (_) => const TLivraisonScreen(),
-            R.tNotation: (_) => const NotationScreen(Role.transporteur),
+            R.tNotation: (context) => context.store.live ? TNotationLiveScreen(missionId: context.arg<String>()) : const NotationScreen(Role.transporteur),
             R.tSignalement: (_) => const SignalementScreen(Role.transporteur),
             R.tParametres: (_) => const ParametresScreen(Role.transporteur),
             R.tNotifications: (_) => const NotificationsScreen(Role.transporteur),
             R.tAide: (_) => const AideScreen(Role.transporteur),
+            R.tSoldeQr: (_) => const SoldeQrScreen(),
+            R.tAjustement: (_) => const AjustementScreen(),
+            R.tAnnulation: (_) => const TAnnulationScreen(),
+            R.tRetrait: (_) => const RetraitScreen(),
+            R.tReleve: (_) => const ReleveScreen(),
           },
         ),
       );

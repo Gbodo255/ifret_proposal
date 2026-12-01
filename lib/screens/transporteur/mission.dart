@@ -11,16 +11,21 @@ import '../../widgets/extras.dart';
 import '../../widgets/forms.dart';
 import '../../widgets/layout.dart';
 import '../../widgets/ui.dart';
+import 'mission_live.dart';
 
 // Vie d'une mission côté transporteur : proposition, chargement, arrivée, livraison par code.
 
 /// Détail d'une mission proposée.
 class TMissionScreen extends StatelessWidget {
-  const TMissionScreen({super.key});
+  const TMissionScreen({super.key, this.dispatchId});
+
+  /// Mode serveur : offre à afficher ; nul pour la mission programmée en cours.
+  final String? dispatchId;
 
   @override
   Widget build(BuildContext context) {
     final store = context.store;
+    if (store.live) return LiveMissionScreen(dispatchId: dispatchId);
     Widget fact(String label, String value) => Expanded(
           child: AppCard(
             tone: CardTone.soft,
@@ -191,6 +196,7 @@ class _TChargementScreenState extends State<TChargementScreen> {
   @override
   Widget build(BuildContext context) {
     final store = context.store;
+    if (store.live) return const LiveLoadingScreen();
     final shipper = store.chargeur;
     final enough = store.loadingPhotos.length >= 2;
     return Screen(
@@ -306,6 +312,7 @@ class TArriveeScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final store = context.store;
+    if (store.live) return const LiveArrivalScreen();
     final course = store.course('IFR-2611-0042');
     return MapSheetScreen(
       mapFraction: .42,
@@ -399,6 +406,7 @@ class _TLivraisonScreenState extends State<TLivraisonScreen> {
   Widget build(BuildContext context) {
     final c = context.c;
     final store = context.store;
+    if (store.live) return const LiveDeliveryScreen();
     final ready = _code.text.length == 4 && _tries > 0;
     return Screen(
       top: const TopBar('Livraison'),

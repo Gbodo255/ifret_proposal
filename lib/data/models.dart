@@ -316,6 +316,7 @@ class Mission {
     this.vehicleCode,
     this.dispatchId,
     this.offerExpiresAt,
+    this.offer,
     this.detail,
   });
 
@@ -331,6 +332,7 @@ class Mission {
         vehicleCode: o.vehicleCategory.code,
         dispatchId: o.dispatchId,
         offerExpiresAt: o.expiresAt,
+        offer: o,
       );
 
   /// Ligne de la liste des missions (adresses seules, sans coordonnées).
@@ -372,6 +374,9 @@ class Mission {
   /// Offre en attente de réponse : identifiant à accepter ou refuser, et fin de l'offre.
   final String? dispatchId;
   final DateTime? offerExpiresAt;
+
+  /// Offre complète (marchandise, distances), tant que la mission n'est pas acceptée.
+  final AvailableMissionDto? offer;
 
   /// Détail complet, une fois chargé.
   DriverMissionDto? detail;

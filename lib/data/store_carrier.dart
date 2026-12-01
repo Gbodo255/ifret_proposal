@@ -288,6 +288,11 @@ extension StoreCarrier on AppStore {
     }
   }
 
+  /// Fin du compte à rebours : l'offre disparaît sans attendre le serveur.
+  void expireOffer(Mission offer) => update(() {
+        if (_d.offers.remove(offer)) _d.withdrawn[offer.dispatchId!] = 'EXPIRED';
+      });
+
   Future<void> declineOffer(Mission offer) async {
     update(() => _d.offers.removeWhere((m) => m.id == offer.id));
     try {
@@ -412,6 +417,11 @@ extension StoreCarrier on AppStore {
       if (_d.current?.id == missionId && !(_d.current!.status.hasDriver)) _d.current = null;
     });
   }
+
+  /// Mission livrée et notée (ou notation passée) : elle quitte l'accueil.
+  void dismissMission() => update(() {
+        if (!(_d.current?.status.hasDriver ?? true)) _d.current = null;
+      });
 
   // ───────────── Gains et retraits ─────────────
 
