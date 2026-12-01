@@ -196,6 +196,18 @@ class _CountdownState extends State<Countdown> {
   @override
   void initState() {
     super.initState();
+    _start();
+  }
+
+  /// Nouvelle échéance (QR renouvelé) : le minuteur, arrêté à la précédente, repart.
+  @override
+  void didUpdateWidget(Countdown old) {
+    super.didUpdateWidget(old);
+    if (old.until != widget.until) _start();
+  }
+
+  void _start() {
+    _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
       setState(() {});
