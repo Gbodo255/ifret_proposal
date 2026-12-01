@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:socket_io_client/socket_io_client.dart' as io;
 
 import 'client.dart';
@@ -79,25 +81,40 @@ abstract class Realtime {
 
 /// Connexion Socket.IO au serveur : `<baseUrl>/app`, chemin `/socket.io`, `auth: {token}`.
 ///
-/// Le serveur ne vérifie le jeton qu'à la connexion : à chaque nouveau jeton (renouvellement),
-/// on se reconnecte ; s'il refuse le jeton (`error` UNAUTHENTICATED), on le renouvelle d'abord.
+/// Le serveur ne vérifie le jeton qu'à la connexion : un jeton renouvelé sert à la prochaine
+/// (re)connexion, sans couper celle en cours. S'il refuse le jeton (`error` UNAUTHENTICATED), on
+/// le renouvelle puis on se reconnecte ; sans réseau, on réessaie plus tard ; la session perdue,
+/// on se déconnecte.
 class SocketRealtime extends Realtime {
-  SocketRealtime(this.client) {
+  SocketRealtime(this.client, {this.openSocket}) {
     client.tokenListeners.add(_onToken);
   }
 
   final ApiClient client;
+
+  /// Fabrique du socket, remplacée par les tests.
+  @visibleForTesting
+  final io.Socket Function()? openSocket;
   io.Socket? _socket;
   bool _wanted = false;
+  Timer? _retry;
+  int _retries = 0;
+
+  /// Délais entre deux essais de renouvellement du jeton quand le réseau manque ; le dernier se répète.
+  @visibleForTesting
+  static List<Duration> refreshBackoff = const [Duration(seconds: 2), Duration(seconds: 5), Duration(seconds: 15), Duration(seconds: 30), Duration(minutes: 1)];
 
   @override
   bool get connected => _socket?.connected ?? false;
+
+  /// Vrai tant que la session veut le temps réel (entre [connect] et [disconnect]).
+  bool get wanted => _wanted;
 
   @override
   void connect() {
     _wanted = true;
     if (client.accessToken == null) return;
-    final socket = _socket ??= _open();
+    final socket = _socket ??= (openSocket ?? _open)();
     if (!socket.connected) socket.connect();
   }
 
@@ -119,17 +136,32 @@ class SocketRealtime extends Realtime {
     socket
       ..onConnect((_) => setConnected(true))
       ..onDisconnect((_) => setConnected(false))
-      ..on('error', _onError);
+      ..on('error', (data) {
+        if (data is Map && data['code'] == 'UNAUTHENTICATED') recoverAuth();
+      });
     for (final event in RealtimeEvent.all) {
       socket.on(event, (data) => deliver(event, data));
     }
     return socket;
   }
 
-  Future<void> _onError(dynamic data) async {
-    if (data is! Map || data['code'] != 'UNAUTHENTICATED' || !_wanted) return;
-    // Le serveur coupe la connexion : on renouvelle le jeton, ce qui reconnecte (_onToken).
-    if (!await client.refreshSession()) disconnect();
+  /// Jeton refusé par le serveur, qui coupe la connexion : on le renouvelle, ce qui reconnecte
+  /// ([_onToken]). Sans réseau, nouvel essai après un délai croissant et borné ([refreshBackoff]).
+  /// Seule une session perdue (jetons effacés) arrête le temps réel.
+  @visibleForTesting
+  Future<void> recoverAuth() async {
+    if (!_wanted) return;
+    _retry?.cancel();
+    _retry = null;
+    if (await client.refreshSession()) {
+      _retries = 0;
+      return;
+    }
+    if (!client.signedIn) return disconnect();
+    if (!_wanted) return;
+    final delay = refreshBackoff[math.min(_retries, refreshBackoff.length - 1)];
+    _retries++;
+    _retry = Timer(delay, recoverAuth);
   }
 
   void _onToken(String? token) {
@@ -137,14 +169,16 @@ class SocketRealtime extends Realtime {
     if (!_wanted) return;
     final socket = _socket;
     if (socket == null) return connect();
-    socket
-      ..disconnect()
-      ..connect();
+    // Connecté : le jeton n'est vérifié qu'à la connexion, le nouveau servira à la prochaine.
+    if (!socket.connected) socket.connect();
   }
 
   @override
   void disconnect() {
     _wanted = false;
+    _retry?.cancel();
+    _retry = null;
+    _retries = 0;
     final socket = _socket;
     _socket = null;
     socket
