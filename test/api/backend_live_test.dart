@@ -1,7 +1,10 @@
 // Parcours réels contre un serveur local (ifret_backend_v2 : API et worker lancés, faux Firebase
-// et faux KKiaPay). Sautés par défaut. Pour les lancer :
+// et fausse passerelle FedaPay, c'est-à-dire sans FIREBASE_* ni FEDAPAY_SECRET_KEY dans le .env
+// du backend). Sautés par défaut. Pour les lancer :
 //   flutter test test/api/backend_live_test.dart --dart-define=API_LIVE=true \
 //     --dart-define=API_BASE_URL=http://localhost:3000 --dart-define=UPLOAD_HOST=localhost:9000
+// La fausse passerelle FedaPay garde le paiement en PROCESSING, comme un payeur qui n'a pas encore
+// validé sur son téléphone : le test vérifie l'envoi de la demande, pas son règlement.
 //
 // L'approbation du dossier transporteur passe par l'API du back-office. Il faut un membre de
 // l'équipe au TOTP connu, créé par `test/api/live_admin.mjs` (voir l'en-tête du script), et ses
@@ -16,6 +19,7 @@ import 'package:ifret/api/backend.dart';
 import 'package:ifret/api/config.dart';
 import 'package:ifret/api/phone_auth.dart';
 import 'package:ifret/api/realtime.dart';
+import 'package:ifret/data/models.dart' show estimatePaymentFee;
 
 const _live = bool.fromEnvironment('API_LIVE');
 const _adminEmail = String.fromEnvironment('ADMIN_EMAIL');
@@ -269,24 +273,27 @@ void main() {
     expect(detail.recipientName, 'Koffi Test');
     expect(detail.pickup.address, 'Marché Dantokpa, Cotonou');
 
-    // Acompte : valeurs du widget KKiaPay ; la même clé d'idempotence rend le même paiement.
+    // Acompte par FedaPay (fausse passerelle) : le serveur envoie la demande au téléphone, sans
+    // widget, et ajoute les frais ; la même clé d'idempotence rend le même paiement.
+    final config = await api.appConfig();
+    expect(config.enabledOperators, contains('mtn'));
     final key = ApiClient.newIdempotencyKey();
     final payment = await api.createPayment(mission.id, purpose: PaymentPurpose.deposit, operator: 'MTN', phone: phone, idempotencyKey: key);
     expect(payment.purpose, PaymentPurpose.deposit);
     expect(payment.amount, quote.depositAmount);
     expect(payment.missionId, mission.id);
-    expect(payment.status.isFinal, isFalse);
-    final widget = payment.widget;
-    expect(widget, isNotNull, reason: 'payments.kkiapay_mode = WIDGET attendu');
-    expect(widget!.amount, greaterThanOrEqualTo(payment.amount));
-    expect(widget.reference, isNotEmpty);
-    expect(widget.sandbox, isTrue);
+    expect(payment.gateway, 'FEDAPAY', reason: 'payments.gateway = FEDAPAY attendu');
+    expect(payment.status, PaymentStatus.processing);
+    expect(payment.widget, isNull);
+    expect(payment.customerFee, estimatePaymentFee(payment.amount, config.paymentFeeRate));
+    expect(payment.chargedAmount, payment.amount + payment.customerFee);
+    expect(payment.phone, phone);
     final replay = await api.createPayment(mission.id, purpose: PaymentPurpose.deposit, operator: 'MTN', phone: phone, idempotencyKey: key);
     expect(replay.id, payment.id);
-    expect((await api.payment(payment.id)).id, payment.id);
-    // Faux KKiaPay : le paiement ne peut pas aboutir par HTTP, il reste en attente.
-    final checked = await api.checkPayment(payment.id);
-    expect(checked.status, isNot(PaymentStatus.succeeded));
+    // Le payeur n'a pas validé : le paiement reste en cours.
+    final reread = await api.payment(payment.id);
+    expect(reread.id, payment.id);
+    expect(reread.status, PaymentStatus.processing);
 
     final preview = await api.cancellationPreview(mission.id);
     expect(preview.cancellable, isTrue);

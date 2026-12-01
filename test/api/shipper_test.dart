@@ -6,12 +6,12 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:ifret/api/backend.dart' show MissionStatus;
 import 'package:ifret/api/realtime.dart';
 import 'package:ifret/app.dart';
 import 'package:ifret/data/store.dart';
 import 'package:ifret/routes.dart';
-import 'package:ifret/screens/chargeur/paiement.dart' show kKkiapayFees;
 import 'package:ifret/services/kkiapay.dart' show kkiapayTestTransaction;
 import 'package:ifret/services/polyline.dart';
 import 'package:ifret/widgets/ui.dart' show Dig;
@@ -90,22 +90,45 @@ Map<String, Object?> _summary(Map<String, Object?> m) {
   };
 }
 
-Map<String, Object?> _payment({String id = 'p1', String purpose = 'DEPOSIT', int amount = 50000, String status = 'PENDING', bool widget = true}) => {
+/// Paiement tel que le serveur le rend. Par défaut FedaPay : demande envoyée au téléphone, pas de
+/// widget, frais de 1,5 % ajoutés. [widget] : secours KKiaPay, sans frais ajoutés par le serveur.
+Map<String, Object?> _payment({
+  String id = 'p1',
+  String purpose = 'DEPOSIT',
+  int amount = 50000,
+  String status = 'PROCESSING',
+  bool widget = false,
+  int? fee,
+  String operator = 'MOOV',
+  String phone = '+2290197000012',
+}) {
+  final customerFee = fee ?? (widget ? 0 : (amount * 15 / 1000).ceil());
+  return {
       'id': id,
       'reference': 'PAY-1',
       'missionId': 'mi1',
       'purpose': purpose,
       'amount': amount,
+      'customerFee': customerFee,
+      'chargedAmount': amount + customerFee,
       'gatewayFee': null,
-      'operator': 'MOOV',
-      'phone': '+2290197000012',
+      'gateway': widget ? 'KKIAPAY' : 'FEDAPAY',
+      'operator': operator,
+      'phone': phone,
       'channel': 'IN_APP',
       'status': status,
       'failureReason': null,
       'expiresAt': null,
       'confirmedAt': null,
-      'widget': widget ? {'publicKey': 'pk', 'sandbox': true, 'amount': amount, 'reference': 'PAY-1', 'phone': '+2290197000012'} : null,
+      'widget': widget ? {'publicKey': 'pk', 'sandbox': true, 'amount': amount, 'reference': 'PAY-1', 'phone': phone} : null,
     };
+}
+
+/// Le serveur reprend l'opérateur et le numéro envoyés par l'app.
+Map<String, Object?> _echoPayment(http.Request r, {String id = 'p1', String purpose = 'DEPOSIT', int amount = 50000, int? fee}) {
+  final body = jsonDecode(r.body) as Map<String, dynamic>;
+  return _payment(id: id, purpose: purpose, amount: amount, fee: fee, operator: body['operator'] as String, phone: body['phone'] as String);
+}
 
 Map<String, dynamic> _body(FakeServer server, String method, String path) => server.lastBody(method, path) ?? const {};
 
@@ -169,7 +192,7 @@ void main() {
     expect(decodePolyline(null), isEmpty);
   });
 
-  testWidgets('commande, acompte KKiaPay, recherche, transporteur trouvé, suivi en direct', (tester) async {
+  testWidgets('commande, acompte FedaPay sur le numéro saisi, recherche, transporteur trouvé, suivi en direct', (tester) async {
     var status = 'PENDING_DEPOSIT';
     final server = _server(() => _mission(status: status), listed: false)
       ..on('POST', 'quotes', (r, m) => {
@@ -189,27 +212,50 @@ void main() {
             'expiresAt': DateTime.now().add(const Duration(minutes: 30)).toUtc().toIso8601String(),
           })
       ..on('POST', 'missions', (r, m) => _mission())
-      ..on('POST', 'missions/mi1/payments', (r, m) => _payment())
-      ..on('POST', 'payments/p1/check', (r, m) => _payment(status: 'PROCESSING'))
-      ..on('GET', 'payments/p1', (r, m) => _payment(status: 'PROCESSING'));
+      ..on('POST', 'missions/mi1/payments', (r, m) => _echoPayment(r))
+      ..on('GET', 'payments/p1', (r, m) => _payment(operator: 'MTN', phone: '+2290166000001'));
     final (store, rt, navigator) = await _open(tester, server);
+    expect(store.paymentFeeRate, 0.015, reason: 'taux lu dans GET /config');
     store.update(() => store.draft
       ..pickup = Mock.port
       ..dropoff = Mock.arzeke);
     await _run(tester, store.priceDraft());
     navigator.pushNamed(R.cPaiement);
     await _wait(tester);
-    expect(find.text(kKkiapayFees), findsOneWidget);
 
+    // Montant, frais estimés (1,5 % arrondis au franc supérieur) et total à valider.
+    expect(find.text('Frais de paiement estimés'), findsOneWidget);
+    expect(find.text('+ 750'), findsOneWidget);
+    expect(find.text('Total à valider sur ton téléphone'), findsOneWidget);
+    expect(find.text(money(50750)), findsOneWidget);
+    // Prérempli avec le compte par défaut (Moov, 01 97 00 00 12).
+    expect(find.text('Numéro à débiter'), findsOneWidget);
+    expect(find.text('01 97 00 00 12'), findsOneWidget);
+    expect(find.text('La demande de paiement arrivera sur ce numéro.'), findsOneWidget);
+
+    // Numéro incomplet : rien ne part.
+    await tester.enterText(find.byType(TextFormField), '0166');
+    await tester.pump();
+    await _tap(tester, 'Payer ${money(50000)}');
+    expect(find.text('Le numéro doit compter 10 chiffres.'), findsOneWidget);
+    expect(server.calls, isNot(contains('POST missions')));
+
+    // Un autre opérateur et un autre numéro que ceux du compte.
+    await _tap(tester, 'MTN MoMo');
+    await tester.enterText(find.byType(TextFormField), '0166000001');
+    await tester.pump();
     await _tap(tester, 'Payer ${money(50000)}');
     expect(_body(server, 'POST', 'missions'), containsPair('quoteId', 'q1'));
     expect(_body(server, 'POST', 'missions')['recipientPhone'], '+2290196000034');
     final pay = server.requests.lastWhere((r) => r.url.path.endsWith('missions/mi1/payments'));
     expect(pay.headers['idempotency-key'], hasLength(32));
-    expect(jsonDecode(pay.body), {'purpose': 'DEPOSIT', 'operator': 'MOOV', 'phone': '+2290197000012'});
-    // Le widget (simulé en test) rend sa transaction : le serveur la vérifie, mais ne la croit pas sur parole.
-    expect(_body(server, 'POST', 'payments/p1/check'), {'transactionId': 'tx-test'});
+    expect(jsonDecode(pay.body), {'purpose': 'DEPOSIT', 'operator': 'MTN', 'phone': '+2290166000001'});
+    // FedaPay : le serveur a envoyé la demande au téléphone, il n'y a ni widget ni vérification à demander.
+    expect(server.calls.where((c) => c.endsWith('/check')), isEmpty);
     expect(find.text('Valide le paiement'), findsOneWidget);
+    expect(find.text('Une demande de paiement de ${money(50750)} a été envoyée au +229 01 66 00 00 01 (MTN MoMo). Valide-la avec ton code secret.'), findsOneWidget);
+    expect(find.text('Acompte ${money(50000)} + frais de paiement ${money(750)}'), findsOneWidget);
+    expect(find.text('Revenir plus tard'), findsOneWidget);
 
     status = 'SEARCHING';
     rt.emit(RealtimeEvent.paymentStatus, {'paymentId': 'p1', 'missionId': 'mi1', 'reference': 'PAY-1', 'purpose': 'DEPOSIT', 'status': 'SUCCEEDED', 'amount': 50000});
@@ -233,7 +279,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('acompte : widget fermé sans payer puis rouvert ; changer de moyen ne recrée pas la course', (tester) async {
+  testWidgets('secours KKiaPay : widget fermé sans payer puis rouvert ; changer de moyen ne recrée pas la course', (tester) async {
     addTearDown(() => kkiapayTestTransaction = 'tx-test');
     var quotes = 0;
     var payments = 0;
@@ -254,9 +300,9 @@ void main() {
             'expiresAt': DateTime.now().add(quotes == 1 ? const Duration(seconds: 2) : const Duration(minutes: 30)).toUtc().toIso8601String(),
           })
       ..on('POST', 'missions', (r, m) => _mission())
-      ..on('POST', 'missions/mi1/payments', (r, m) => _payment(id: 'p${++payments}'))
-      ..on('POST', r'payments/p\d/check', (r, m) => _payment(id: 'p$payments'))
-      ..on('GET', r'payments/p\d', (r, m) => _payment(id: 'p$payments'));
+      ..on('POST', 'missions/mi1/payments', (r, m) => _payment(id: 'p${++payments}', status: 'PENDING', widget: true))
+      ..on('POST', r'payments/p\d/check', (r, m) => _payment(id: 'p$payments', status: 'PENDING', widget: true))
+      ..on('GET', r'payments/p\d', (r, m) => _payment(id: 'p$payments', status: 'PENDING', widget: true));
     final (store, _, navigator) = await _open(tester, server);
     store.update(() => store.draft
       ..pickup = Mock.port
@@ -340,8 +386,7 @@ void main() {
             ],
           }))
       ..on('POST', 'missions/mi1/payments', (r, m) => _payment(purpose: 'BALANCE', amount: 12000))
-      ..on('POST', 'payments/p1/check', (r, m) => _payment(purpose: 'BALANCE', amount: 12000, status: 'PROCESSING'))
-      ..on('GET', 'payments/p1', (r, m) => _payment(purpose: 'BALANCE', amount: 12000, status: 'PROCESSING'));
+      ..on('GET', 'payments/p1', (r, m) => _payment(purpose: 'BALANCE', amount: 12000));
     final (store, rt, navigator) = await _open(tester, server);
     store.update(() => store.draft.dropoff = Mock.arzeke);
     server.on('POST', 'quotes', (r, m) => {
@@ -418,15 +463,18 @@ void main() {
       ..on('GET', 'payments/p1', (r, m) => _payment(purpose: 'BALANCE', amount: 58000, status: paid, widget: false));
     await _open(tester, server, route: R.cSolde, args: 'mi1');
     expect(find.text('Payer ${money(58000)}'), findsOneWidget);
-    expect(find.text(kKkiapayFees), findsOneWidget);
+    expect(find.text('Total à valider sur ton téléphone'), findsOneWidget);
+    expect(find.text(money(58870)), findsOneWidget);
 
     await _tap(tester, 'Payer avec le code du transporteur');
-    await tester.enterText(find.byType(TextFormField), 'k7m2qx');
+    expect(find.text('Numéro à débiter'), findsOneWidget);
+    await tester.enterText(find.byType(TextFormField).first, 'k7m2qx');
     await tester.pump();
     await _tap(tester, 'Payer ${money(58000)}');
     final body = _body(server, 'POST', 'missions/mi1/payments');
     expect(body['purpose'], 'BALANCE');
     expect(body['shortCode'], 'K7M2QX');
+    expect(body['phone'], '+2290197000012', reason: 'numéro du compte par défaut, prérempli');
     expect(server.calls, isNot(contains('POST payments/p1/check')), reason: 'pas de widget : rien à vérifier');
 
     // Sans événement temps réel, l'écran relit le paiement.
@@ -457,6 +505,34 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('acompte à relancer : le formulaire du payeur s’ouvre, puis les montants du serveur', (tester) async {
+    final server = _server(() => _mission())
+      ..on('POST', 'missions/mi1/payments', (r, m) => _echoPayment(r, fee: 800))
+      ..on('GET', 'payments/p1', (r, m) => _payment(fee: 800, operator: 'CELTIIS', phone: '+2290164000001'));
+    final (_, rt, _) = await _open(tester, server, route: R.cRecherche, args: 'mi1');
+    expect(find.text('Paie l’acompte pour lancer la recherche'), findsOneWidget);
+    await _tap(tester, 'Payer l’acompte');
+    expect(server.calls, isNot(contains('POST missions/mi1/payments')), reason: 'pas de paiement avant le choix du numéro');
+    expect(find.text('Numéro à débiter'), findsOneWidget);
+    expect(find.text(money(50750)), findsOneWidget, reason: 'total estimé');
+
+    await _tap(tester, 'Celtiis Cash');
+    await tester.enterText(find.byType(TextFormField), '0164000001');
+    await tester.pump();
+    await _tap(tester, 'Payer ${money(50000)}');
+    expect(_body(server, 'POST', 'missions/mi1/payments'), {'purpose': 'DEPOSIT', 'operator': 'CELTIIS', 'phone': '+2290164000001'});
+    // Le serveur a le dernier mot sur les frais : 800 F et non les 750 F estimés.
+    expect(find.text('Une demande de paiement de ${money(50800)} a été envoyée au +229 01 64 00 00 01 (Celtiis Cash). Valide-la avec ton code secret.'), findsOneWidget);
+    expect(find.text('Acompte ${money(50000)} + frais de paiement ${money(800)}'), findsOneWidget);
+
+    // Refusé : « Changer de moyen de paiement » ramène au formulaire.
+    rt.emit(RealtimeEvent.paymentStatus, {'paymentId': 'p1', 'missionId': 'mi1', 'reference': 'PAY-1', 'purpose': 'DEPOSIT', 'status': 'FAILED', 'amount': 50000});
+    await _wait(tester);
+    await _tap(tester, 'Changer de moyen de paiement');
+    expect(find.text('Numéro à débiter'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('relais ILT : annulation gratuite après l’aperçu du serveur', (tester) async {
     final server = _server(() => _mission(status: 'AWAITING_DECISION'))
       ..on('GET', 'missions/mi1/cancellation-preview', (r, m) => {'status': 'AWAITING_DECISION', 'cancellable': true, 'free': true, 'depositPaid': 50000, 'retainedAmount': 0, 'refundAmount': 50000})
@@ -464,7 +540,7 @@ void main() {
     final (store, _, _) = await _open(tester, server, route: R.cRecherche, args: 'mi1');
     expect(find.text('L’équipe ILT prend le relais'), findsWidgets);
     await _tap(tester, 'Annuler gratuitement');
-    expect(find.text('Remboursé sur ton compte Mobile Money. Les frais KKiaPay payés ne sont pas remboursés.'), findsOneWidget);
+    expect(find.text('Remboursé sur ton compte Mobile Money. Les frais de paiement ne sont pas remboursés.'), findsOneWidget);
     await _tap(tester, 'Attente trop longue');
     await _tap(tester, 'Annuler gratuitement');
     expect(_body(server, 'POST', 'missions/mi1/cancel'), {'reason': 'WAIT_TOO_LONG'});

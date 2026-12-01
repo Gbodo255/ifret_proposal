@@ -134,7 +134,7 @@ void main() {
       expect(missions.single.reference, 'MI-1');
     });
 
-    test('PaymentDto et widget KKiaPay', () {
+    test('PaymentDto : secours KKiaPay avec widget', () {
       final p = PaymentDto.fromJson({
         'id': 'pay1', 'reference': 'PAY-1', 'missionId': 'mi1', 'purpose': 'DEPOSIT', 'amount': 50000, 'gatewayFee': null, 'operator': 'MTN', 'phone': '+2290197000012',
         'channel': 'IN_APP', 'status': 'PENDING', 'failureReason': null, 'expiresAt': _now, 'confirmedAt': null, 'createdAt': _now,
@@ -144,7 +144,36 @@ void main() {
       expect(p.status.isFinal, isFalse);
       expect(p.widget!.reference, 'PAY-1');
       expect(p.widget!.sandbox, isTrue);
+      expect(p.gateway, 'KKIAPAY', reason: 'sans le champ, un widget dit KKiaPay');
+      expect((p.customerFee, p.chargedAmount), (0, 50000));
       expect(PaymentStatus.parse('TO_RECONCILE').isFinal, isFalse);
+    });
+
+    test('PaymentDto FedaPay : frais ajoutés par le serveur, pas de widget', () {
+      final p = PaymentDto.fromJson({
+        'id': 'pay2', 'reference': 'PAY-2', 'missionId': 'mi1', 'purpose': 'BALANCE', 'amount': 50000, 'customerFee': 750, 'chargedAmount': 50750,
+        'gatewayFee': null, 'gateway': 'FEDAPAY', 'operator': 'MTN', 'phone': '+2290166000001', 'channel': 'IN_APP', 'status': 'PROCESSING',
+        'failureReason': null, 'expiresAt': _now, 'confirmedAt': null, 'createdAt': _now, 'widget': null,
+      });
+      expect(p.status, PaymentStatus.processing);
+      expect(p.widget, isNull);
+      expect(p.gateway, 'FEDAPAY');
+      expect((p.amount, p.customerFee, p.chargedAmount), (50000, 750, 50750));
+      // Serveur plus ancien, sans les nouveaux champs : le total vaut le montant.
+      final old = PaymentDto.fromJson({'id': 'pay3', 'purpose': 'DEPOSIT', 'amount': 20000, 'status': 'PENDING'});
+      expect((old.customerFee, old.chargedAmount, old.gateway), (0, 20000, 'FEDAPAY'));
+    });
+
+    test('réglages de l’app et estimation des frais', () {
+      final config = AppConfigDto.fromJson({'enabledOperators': ['MTN', 'CELTIIS'], 'paymentFeeRate': 0.015, 'depositRate': 0.5});
+      expect(config.enabledOperators, ['mtn', 'celtiis']);
+      expect(config.paymentFeeRate, 0.015);
+      expect(AppConfigDto.fromJson({'enabledOperators': []}).paymentFeeRate, 0);
+      // Comme le serveur : arrondi au franc supérieur, sans erreur de virgule (50 000 × 0,015 = 750).
+      expect(estimatePaymentFee(50000, 0.015), 750);
+      expect(estimatePaymentFee(58000, 0.015), 870);
+      expect(estimatePaymentFee(12345, 0.015), 186);
+      expect(estimatePaymentFee(50000, 0), 0);
     });
 
     test('offre, mission du transporteur, disponibilité, QR', () {
