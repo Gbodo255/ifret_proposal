@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "715224923360",
+    "project_id": "ifret-39a7b",
+    "storage_bucket": "ifret-39a7b.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:715224923360:android:f17368da0fd6a1cbfde485",
+        "android_client_info": {
+          "package_name": "com.ilt.ifret"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCjTlUTUNV62yvT8D8KBDEeILtB4aDYlnA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:715224923360:android:2379d3a1260b7969fde485",
+        "android_client_info": {
+          "package_name": "com.ilt.ifret_mobile"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCjTlUTUNV62yvT8D8KBDEeILtB4aDYlnA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

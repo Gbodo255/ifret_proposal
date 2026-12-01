@@ -2,16 +2,22 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 
+import '../api/dto.dart' show AvailableMissionDto, DriverMissionDto, DriverMissionSummaryDto, MissionPlace, MissionStatus, QuoteDto;
+
 enum Role { chargeur, transporteur }
 
 /// Les quatre catégories de véhicules illustrées dans la maquette.
 enum Vehicle {
-  tricycle('Tricycle', 'Tricycle', 'Petits colis, courtes distances', 'assets/images/vehicule_tricycle.jpg', 90, 500),
-  van('Camionnette', 'Camionnette', 'Cartons, sacs · jusqu’à 1,5 t', 'assets/images/vehicule_camionnette.jpg', 150, 1500),
-  truck('Camion', 'Camion 10 t bâché', 'Palettes, matériaux · jusqu’à 10 t', 'assets/images/vehicule_camion.jpg', 240, 10000),
-  semi('Semi', 'Semi-remorque', 'Gros volumes · jusqu’à 30 t', 'assets/images/vehicule_semi.jpg', 380, 30000);
+  tricycle('Tricycle', 'Tricycle', 'Petits colis, courtes distances', 'assets/images/vehicule_tricycle.jpg', 90, 500, 'TRICYCLE'),
+  van('Camionnette', 'Camionnette', 'Cartons, sacs · jusqu’à 1,5 t', 'assets/images/vehicule_camionnette.jpg', 150, 1500, 'VAN'),
+  truck('Camion', 'Camion 10 t bâché', 'Palettes, matériaux · jusqu’à 10 t', 'assets/images/vehicule_camion.jpg', 240, 10000, 'TRUCK_10T'),
+  semi('Semi', 'Semi-remorque', 'Gros volumes · jusqu’à 30 t', 'assets/images/vehicule_semi.jpg', 380, 30000, 'SEMI_TRAILER');
 
-  const Vehicle(this.short, this.name, this.capacity, this.asset, this.ratePerKm, this.maxKg);
+  const Vehicle(this.short, this.name, this.capacity, this.asset, this.ratePerKm, this.maxKg, this.code);
+
+  /// Code de la catégorie dans le catalogue du serveur.
+  final String code;
+  static Vehicle? ofCode(String code) => values.where((v) => v.code == code).firstOrNull;
   final String short;
   final String name;
   final String capacity;
@@ -52,7 +58,10 @@ class Place {
 enum AddressKind { pickup, dropoff }
 
 class SavedAddress {
-  SavedAddress(this.label, this.place, this.kind, {this.contact = '', this.isDefault = false});
+  SavedAddress(this.label, this.place, this.kind, {this.contact = '', this.isDefault = false, this.id});
+
+  /// Identifiant côté serveur ; nul en démonstration.
+  String? id;
   String label;
   Place place;
   AddressKind kind;
@@ -72,13 +81,29 @@ class Profile {
 
 /// Compte Mobile Money (paiement du chargeur, versement du transporteur).
 class MoneyAccount {
-  MoneyAccount(this.operator, this.phone, {this.isDefault = false});
+  MoneyAccount(this.operator, this.phone, {this.isDefault = false, this.id});
+
+  /// Identifiant côté serveur ; nul en démonstration.
+  String? id;
   String operator;
   String phone;
   bool isDefault;
 }
 
 const mobileMoney = {'mtn': 'MTN MoMo', 'moov': 'Moov Money', 'celtiis': 'Celtiis Cash'};
+
+/// Taux des frais de paiement du serveur par défaut (`payments.fedapay_fee_rate`).
+const kDefaultPaymentFeeRate = 0.015;
+
+/// Frais de paiement que le serveur ajoutera à [amount] : arrondis au franc supérieur, comme
+/// `customerFeeFor` côté serveur (50 000 × 0,015 donne 750, pas 751).
+int estimatePaymentFee(int amount, double rate) {
+  if (!rate.isFinite || rate <= 0 || amount <= 0) return 0;
+  return double.parse((amount * rate).toStringAsFixed(6)).ceil();
+}
+
+/// Catégories de marchandises affichées, avec leur code dans le catalogue du serveur.
+const goodsCodes = {'Alimentaire': 'FOOD', 'Matériaux': 'MATERIALS', 'Électroménager': 'APPLIANCES', 'Textile': 'TEXTILE', 'Mobilier': 'FURNITURE', 'Autre': 'OTHER'};
 
 /// Demande en cours de saisie.
 class Draft {
@@ -100,20 +125,28 @@ class Draft {
   String recipientPhone = '0196000034';
   bool handling = true;
 
-  Place get to => dropoff ?? Mock.arzeke;
-  int get km => pickup.roadKmTo(to);
+  /// Prix calculé par le serveur pour cette demande. Nul en démonstration, ou à recalculer.
+  QuoteDto? quote;
 
-  /// Durée de route à 55 km/h de moyenne.
+  /// Course déjà créée pour cette demande (en attente de l'acompte) : un nouvel essai la reprend.
+  String? missionId;
+  String promoCode = '';
+
+  Place get to => dropoff ?? Mock.arzeke;
+  int get km => quote != null ? math.max(1, (quote!.distanceM / 1000).round()) : pickup.roadKmTo(to);
+
+  /// Durée de route : celle du serveur, sinon 55 km/h de moyenne.
   String get duration {
-    final minutes = (km / 55 * 60).round();
+    final minutes = quote != null ? (quote!.durationS / 60).round() : (km / 55 * 60).round();
     return minutes < 60 ? '$minutes min' : 'environ ${minutes ~/ 60} h${minutes % 60 >= 30 ? ' 30' : ''}';
   }
 
-  // shortcut: prix de démonstration (distance × tarif du véhicule), à remplacer par le calcul du serveur.
-  int get price => math.max(3000, (km * vehicle.ratePerKm / 1000).round() * 1000);
-  int get priceMin => (price * .8 / 1000).round() * 1000;
-  int get priceMax => (price * 1.2 / 1000).round() * 1000;
-  int get deposit => price ~/ 2;
+  /// Prix de démonstration (distance × tarif du véhicule) quand le serveur n'a pas chiffré la demande.
+  int get price => quote?.totalAmount ?? math.max(3000, (km * vehicle.ratePerKm / 1000).round() * 1000);
+  int get priceMin => quote?.priceMin ?? (price * .8 / 1000).round() * 1000;
+  int get priceMax => quote?.priceMax ?? (price * 1.2 / 1000).round() * 1000;
+  int get deposit => quote?.depositAmount ?? price ~/ 2;
+  int get discount => quote?.discountAmount ?? 0;
 
   String get load => byWeight ? (kg >= 1000 ? '${_trim(kg / 1000)} t' : '$kg kg') : '$m3 m³';
   String get cargo => '$category · $load · $parcels colis';
@@ -133,6 +166,30 @@ enum CourseStatus {
   bool get active => index <= arrived.index;
 }
 
+/// Étape affichée au chargeur pour un statut du serveur.
+extension MissionStatusView on MissionStatus {
+  CourseStatus get courseStatus => switch (this) {
+        MissionStatus.pendingDeposit || MissionStatus.searching || MissionStatus.awaitingDecision || MissionStatus.unknown => CourseStatus.searching,
+        MissionStatus.accepted || MissionStatus.toPickup || MissionStatus.atPickup || MissionStatus.inTransit => CourseStatus.enRoute,
+        MissionStatus.atDestination || MissionStatus.balancePaid => CourseStatus.arrived,
+        MissionStatus.delivered || MissionStatus.closed || MissionStatus.disputed => CourseStatus.delivered,
+        MissionStatus.cancelled || MissionStatus.expired => CourseStatus.cancelled,
+      };
+
+  /// Étape de l'écran de mission du transporteur.
+  MissionStep get missionStep => switch (this) {
+        MissionStatus.pendingDeposit || MissionStatus.searching || MissionStatus.awaitingDecision || MissionStatus.unknown => MissionStep.offered,
+        MissionStatus.accepted || MissionStatus.toPickup || MissionStatus.atPickup => MissionStep.loading,
+        MissionStatus.inTransit || MissionStatus.atDestination => MissionStep.arrived,
+        MissionStatus.balancePaid => MissionStep.paid,
+        MissionStatus.delivered || MissionStatus.closed || MissionStatus.disputed => MissionStep.delivered,
+        MissionStatus.cancelled || MissionStatus.expired => MissionStep.declined,
+      };
+}
+
+/// Lieu d'une course du serveur, pour la carte et les adresses.
+Place placeOf(MissionPlace p) => Place(p.address, p.details ?? '', p.location.lat, p.location.lng);
+
 class Course {
   Course({
     required this.ref,
@@ -149,7 +206,49 @@ class Course {
     this.recipient = 'Aïcha Bio',
     this.operator = 'mtn',
     this.code = '4729',
+    this.id,
+    this.serverStatus,
+    this.quoteId,
+    this.depositAmount,
+    this.outstandingAmount = 0,
+    this.deliveryCode,
+    this.distanceM,
+    this.balanceAmount,
   });
+
+  /// Course vide, montrée quand il n'y en a aucune (compte neuf) au lieu de planter.
+  factory Course.empty() => Course(ref: '', from: Mock.cotonou, to: Mock.cotonou, date: '', price: 0, vehicle: Vehicle.van, cargo: '');
+
+  /// Identifiant serveur ; nul en démonstration.
+  final String? id;
+
+  /// Statut exact du serveur ([status] en est la version affichée) ; nul en démonstration.
+  MissionStatus? serverStatus;
+
+  /// Devis d'origine.
+  final String? quoteId;
+
+  /// Acompte fixé par le serveur ; à défaut, la moitié du prix (démonstration).
+  int? depositAmount;
+
+  /// Reste dû après une réclamation : bloque toute nouvelle commande tant qu'il est > 0.
+  int outstandingAmount;
+
+  /// Code de livraison donné par le serveur (de IN_TRANSIT au paiement du solde).
+  String? deliveryCode;
+
+  /// Distance routière calculée par le serveur ; à défaut, estimée à vol d'oiseau.
+  int? distanceM;
+
+  /// Solde fixé par le serveur à l'arrivée à destination (ajustements compris).
+  int? balanceAmount;
+
+  /// Dernière position connue du camion, et estimation d'arrivée.
+  Place? truck;
+  DateTime? etaAt;
+  int? etaSeconds;
+  int? remainingM;
+
   final String ref;
   final Place from;
   final Place to;
@@ -170,11 +269,11 @@ class Course {
   final String code;
   int? rating;
 
-  int get deposit => price ~/ 2;
+  int get deposit => depositAmount ?? price ~/ 2;
   int get total => price + adjustment;
-  int get balance => total - deposit;
+  int get balance => balanceAmount ?? total - deposit;
   String get route => '${from.city} → ${to.city}';
-  int get km => from.roadKmTo(to);
+  int get km => distanceM != null ? math.max(1, (distanceM! / 1000).round()) : from.roadKmTo(to);
 }
 
 class ChatLine {
@@ -208,7 +307,16 @@ class Conversation {
 }
 
 class Notif {
-  Notif(this.day, this.icon, this.title, this.text, this.time, this.route, {this.unread = false});
+  Notif(this.day, this.icon, this.title, this.text, this.time, this.route, {this.unread = false, this.id, this.args, this.event});
+
+  /// Identifiant côté serveur ; nul en démonstration.
+  final String? id;
+
+  /// Argument de [route] (identifiant de la course, onglet de l'accueil…), s'il y en a un.
+  final Object? args;
+
+  /// Clé de l'événement côté serveur (`mission.driver_found`…) ; nulle en démonstration.
+  final String? event;
   final String day;
   final IconData icon;
   final String title;
@@ -219,7 +327,93 @@ class Notif {
 }
 
 /// Mission proposée au transporteur, puis suivie jusqu'à la livraison.
+/// En mode serveur, l'étape vient du statut de la [Mission] (`MissionStatus.missionStep`).
 enum MissionStep { offered, declined, loading, arrived, paid, delivered }
+
+/// Mission du transporteur en mode serveur : offre reçue, puis mission acceptée.
+class Mission {
+  Mission({
+    required this.id,
+    required this.reference,
+    required this.from,
+    required this.to,
+    required this.status,
+    required this.earnings,
+    this.scheduledAt,
+    this.vehicleCode,
+    this.dispatchId,
+    this.offerExpiresAt,
+    this.offer,
+    this.detail,
+  });
+
+  /// Offre reçue (`dispatch:request`, `GET /driver/dispatches`).
+  factory Mission.fromOffer(AvailableMissionDto o) => Mission(
+        id: o.missionId,
+        reference: o.reference,
+        from: placeOf(o.pickup),
+        to: placeOf(o.dropoff),
+        status: MissionStatus.searching,
+        earnings: o.driverPayoutAmount,
+        scheduledAt: o.scheduledAt,
+        vehicleCode: o.vehicleCategory.code,
+        dispatchId: o.dispatchId,
+        offerExpiresAt: o.expiresAt,
+        offer: o,
+      );
+
+  /// Ligne de la liste des missions (adresses seules, sans coordonnées).
+  factory Mission.fromSummary(DriverMissionSummaryDto m) => Mission(
+        id: m.id,
+        reference: m.reference,
+        from: Place(m.pickupAddress, '', 0, 0),
+        to: Place(m.dropoffAddress, '', 0, 0),
+        status: m.status,
+        // Le brut des ajustements (adjustmentsAmount) inclut la commission : seule la part nette
+        // revient au transporteur. Sans elle, la rémunération de base seule.
+        earnings: m.driverPayoutAmount + (m.adjustmentsPayoutAmount ?? 0),
+        scheduledAt: m.scheduledAt,
+        vehicleCode: m.vehicleCategory.code,
+      );
+
+  /// Mission complète (`GET /driver/missions/:id`).
+  factory Mission.fromDetail(DriverMissionDto m) => Mission(
+        id: m.id,
+        reference: m.reference,
+        from: placeOf(m.pickup),
+        to: placeOf(m.dropoff),
+        status: m.status,
+        earnings: m.earnings,
+        scheduledAt: m.scheduledAt,
+        vehicleCode: m.vehicleCategory.code,
+        detail: m,
+      );
+
+  final String id;
+  final String reference;
+  final Place from;
+  final Place to;
+  MissionStatus status;
+
+  /// Ce que touche le transporteur (FCFA).
+  int earnings;
+  final DateTime? scheduledAt;
+  final String? vehicleCode;
+
+  /// Offre en attente de réponse : identifiant à accepter ou refuser, et fin de l'offre.
+  final String? dispatchId;
+  final DateTime? offerExpiresAt;
+
+  /// Offre complète (marchandise, distances), tant que la mission n'est pas acceptée.
+  final AvailableMissionDto? offer;
+
+  /// Détail complet, une fois chargé.
+  DriverMissionDto? detail;
+
+  MissionStep get step => status.missionStep;
+  bool get isOffer => dispatchId != null && status == MissionStatus.searching;
+  String get route => '${from.city} → ${to.city}';
+}
 
 class Payout {
   const Payout(this.route, this.detail, this.amount, this.state);
@@ -248,6 +442,15 @@ String formatPhone(String digits) {
   final d = digits.replaceAll(RegExp(r'\D'), '');
   final pairs = [for (var i = 0; i < d.length && i < 10; i += 2) d.substring(i, i + 2 > d.length ? d.length : i + 2)];
   return pairs.join(' ');
+}
+
+/// Numéro local à 10 chiffres → format international du serveur : +2290197000012.
+String intlPhone(String digits) => '+229${digits.replaceAll(RegExp(r'\D'), '')}';
+
+/// Format international du serveur → numéro local à 10 chiffres.
+String localPhone(String intl) {
+  final d = intl.replaceAll(RegExp(r'\D'), '');
+  return d.startsWith('229') && d.length > 10 ? d.substring(3) : d;
 }
 
 /// Entier groupé par milliers avec espace fine insécable : 108 000.

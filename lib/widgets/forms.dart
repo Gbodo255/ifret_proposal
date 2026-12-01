@@ -31,7 +31,11 @@ class IfTextField extends StatefulWidget {
     this.filled = false,
     this.error,
     this.controller,
+    this.password = false,
   });
+
+  /// Saisie masquée, avec un bouton pour l'afficher.
+  final bool password;
 
   /// Message d'erreur affiché sous le champ, à la place de l'aide.
   final String? error;
@@ -59,6 +63,7 @@ class IfTextField extends StatefulWidget {
 
 class _IfTextFieldState extends State<IfTextField> {
   final _focus = FocusNode();
+  bool _hidden = true;
 
   @override
   void initState() {
@@ -112,6 +117,9 @@ class _IfTextFieldState extends State<IfTextField> {
                     keyboardType: widget.keyboardType,
                     inputFormatters: widget.inputFormatters,
                     autofillHints: widget.autofillHints,
+                    obscureText: widget.password && _hidden,
+                    enableSuggestions: !widget.password,
+                    autocorrect: !widget.password,
                     onChanged: widget.onChanged,
                     minLines: widget.minLines,
                     maxLines: multi ? 6 : 1,
@@ -120,6 +128,13 @@ class _IfTextFieldState extends State<IfTextField> {
                   ),
                 ),
                 if (widget.suffix != null) affix(widget.suffix!, end: true),
+                if (widget.password)
+                  IconButton(
+                    tooltip: _hidden ? 'Afficher le mot de passe' : 'Masquer le mot de passe',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => setState(() => _hidden = !_hidden),
+                    icon: Icon(_hidden ? LucideIcons.eye : LucideIcons.eyeOff, color: c.muted, size: 20),
+                  ),
               ],
             ),
           ),
@@ -351,11 +366,14 @@ class QuantityStepper extends StatelessWidget {
 }
 
 
+/// Choix de l'opérateur Mobile Money. [operators] : clés de [mobileMoney] proposées (toutes par défaut).
+/// [phone] : numéro affiché sous chaque opérateur ; nul quand un champ du numéro suit.
 class PaymentMethodPicker extends StatelessWidget {
-  const PaymentMethodPicker({super.key, required this.value, required this.onChanged, required this.phone});
+  const PaymentMethodPicker({super.key, required this.value, required this.onChanged, this.phone, this.operators});
   final String value;
   final ValueChanged<String> onChanged;
-  final String phone;
+  final String? phone;
+  final List<String>? operators;
 
   @override
   Widget build(BuildContext context) {
@@ -365,7 +383,7 @@ class PaymentMethodPicker extends StatelessWidget {
       spacing: 8,
       children: [
         const Padding(padding: EdgeInsets.only(bottom: 4), child: Text('Payer avec', style: TextStyle(fontWeight: FontWeight.w500))),
-        for (final MapEntry(key: id, value: name) in mobileMoney.entries)
+        for (final MapEntry(key: id, value: name) in mobileMoney.entries.where((e) => operators?.contains(e.key) ?? true))
           Box(
             radius: kRadius,
             color: value == id ? c.primarySoft : c.surface,
@@ -389,7 +407,7 @@ class PaymentMethodPicker extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(name, style: const TextStyle(fontSize: 15, height: 22 / 15, fontWeight: FontWeight.w500)),
-                      Text('+229 ${formatPhone(phone)}', style: Ts.small.copyWith(color: c.muted)),
+                      if (phone != null) Text('+229 ${formatPhone(phone!)}', style: Ts.small.copyWith(color: c.muted)),
                     ],
                   ),
                 ),
@@ -410,6 +428,74 @@ class PaymentMethodPicker extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Qui paie : l'opérateur et le numéro à débiter, choisis avant chaque paiement.
+class PayerController extends ChangeNotifier {
+  /// [_operator] : clé de [mobileMoney] ; [_phone] : 10 chiffres.
+  PayerController(this._operator, this._phone);
+
+  /// Prérempli avec le compte Mobile Money par défaut ; son opérateur, s'il n'est plus accepté,
+  /// cède la place au premier des [operators].
+  factory PayerController.fromAccount(MoneyAccount account, List<String> operators) =>
+      PayerController(operators.isEmpty || operators.contains(account.operator) ? account.operator : operators.first, account.phone);
+
+  String _operator;
+  String _phone;
+  bool _tried = false;
+
+  /// Clé de [mobileMoney] (mtn, moov, celtiis).
+  String get operator => _operator;
+  set operator(String value) {
+    _operator = value;
+    notifyListeners();
+  }
+
+  /// Chiffres seuls, 10 chiffres.
+  String get phone => _phone;
+  set phone(String value) {
+    _phone = value;
+    notifyListeners();
+  }
+
+  /// Erreur du numéro, montrée après un premier essai de paiement.
+  String? get error => _tried ? phoneError(_phone) : null;
+
+  /// Au moment de payer : vrai si le numéro est bon ; sinon l'erreur s'affiche.
+  bool validate() {
+    _tried = true;
+    notifyListeners();
+    return phoneError(_phone) == null;
+  }
+}
+
+/// Formulaire du payeur : opérateur (seulement ceux qu'accepte le serveur) et numéro à débiter.
+/// La demande de paiement arrive sur ce téléphone ; il peut différer du compte enregistré.
+class PayerForm extends StatelessWidget {
+  const PayerForm({super.key, required this.controller, required this.operators});
+  final PayerController controller;
+
+  /// Clés de [mobileMoney] proposées.
+  final List<String> operators;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: controller,
+        builder: (context, _) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 14,
+          children: [
+            PaymentMethodPicker(value: controller.operator, operators: operators, onChanged: (o) => controller.operator = o),
+            PhoneField(
+              label: 'Numéro à débiter',
+              initialValue: controller.phone,
+              hint: 'La demande de paiement arrivera sur ce numéro.',
+              error: controller.error,
+              onChanged: (v) => controller.phone = v,
+            ),
+          ],
+        ),
+      );
 }
 
 /// Note de 1 à 5 étoiles.
@@ -535,6 +621,14 @@ String? phoneError(String digits) {
   if (digits.isEmpty) return 'Indique un numéro de téléphone.';
   if (digits.length != 10) return 'Le numéro doit compter 10 chiffres.';
   if (!digits.startsWith('01')) return 'Un numéro béninois commence par 01.';
+  return null;
+}
+
+/// Règle du serveur : 8 caractères au moins.
+String? passwordError(String value) {
+  if (value.isEmpty) return 'Choisis un mot de passe.';
+  if (value.length < 8) return 'Le mot de passe doit compter au moins 8 caractères.';
+  if (value.length > 128) return 'Le mot de passe est trop long.';
   return null;
 }
 

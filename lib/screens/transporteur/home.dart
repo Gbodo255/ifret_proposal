@@ -3,12 +3,15 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../data/store.dart';
 import '../../routes.dart';
+import '../../services/position.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/brand.dart';
 import '../../widgets/extras.dart';
 import '../../widgets/layout.dart';
 import '../../widgets/ui.dart';
 import '../shared.dart';
+import 'home_live.dart';
+import 'labels.dart';
 
 /// Écran de la mission en cours, selon son avancement.
 String missionRoute(MissionStep step) => switch (step) {
@@ -29,15 +32,70 @@ class TransporteurShell extends StatefulWidget {
   State<TransporteurShell> createState() => _TransporteurShellState();
 }
 
-class _TransporteurShellState extends State<TransporteurShell> {
+class _TransporteurShellState extends State<TransporteurShell> with WidgetsBindingObserver {
   late int _tab = widget.initialTab;
+  AppStore? _store;
 
   void _go(int tab) => setState(() => _tab = tab);
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final store = context.store;
+    if (_store != null || !store.live) return;
+    _store = store;
+    // Mode serveur : positions envoyées tant que l'app est au premier plan.
+    store.startTracking(devicePosition);
+    // Au lancement, la mission en cours reprend là où elle en était.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final current = store.driving.current;
+      if (!mounted || store.driving.resumed || current == null || !store.driving.inProgress) return;
+      store.driving.resumed = true;
+      context.go(liveMissionRoute(current.status));
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final store = _store;
+    if (store == null) return;
+    if (state == AppLifecycleState.resumed) {
+      store.pauseTracking(false);
+      // Des offres ont pu arriver ou disparaître pendant l'absence.
+      store.loadOffers().catchError((Object _) {});
+      store.loadAvailability().catchError((Object _) {});
+    } else if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+      store.pauseTracking(true);
+      stopPositionFeed();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    final store = _store;
+    if (store != null) {
+      // Une autre coque (retour à l'accueil) a pu reprendre le suivi : on ne coupe le GPS qu'au dernier.
+      store.stopTracking();
+      if (!store.driving.tracking) stopPositionFeed();
+    }
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final store = context.store..role = Role.transporteur;
     void toggle() {
+      if (store.live) {
+        toggleAvailability(context);
+        return;
+      }
       store.update(() => store.online = !store.online);
       toast(context, store.online ? 'Tu es en ligne : les missions proches arrivent ici.' : 'Tu es hors ligne : tu ne reçois plus de mission.');
     }
@@ -50,12 +108,14 @@ class _TransporteurShellState extends State<TransporteurShell> {
       centerLabel: store.online ? 'Disponibilité : en ligne' : 'Disponibilité : hors ligne',
       centerOn: store.online,
       onCenter: toggle,
-      pages: [
-        _Accueil(onToggle: toggle, onTab: _go),
-        const _Missions(),
-        _Gains(onSeeAll: () => _go(1)),
-        const ProfilTab(Role.transporteur),
-      ],
+      pages: store.live
+          ? [LiveAccueil(onTab: _go), const LiveMissions(), const LiveGains(), const ProfilTab(Role.transporteur)]
+          : [
+              _Accueil(onToggle: toggle, onTab: _go),
+              const _Missions(),
+              _Gains(onSeeAll: () => _go(1)),
+              const ProfilTab(Role.transporteur),
+            ],
     );
   }
 }

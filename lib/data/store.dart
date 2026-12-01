@@ -1,12 +1,24 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/material.dart' show DateUtils;
 import 'package:flutter/widgets.dart';
+import 'package:image_picker/image_picker.dart' show XFile;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../api/backend.dart';
+import '../api/phone_auth.dart';
+import '../api/realtime.dart';
 import '../routes.dart';
+import '../services/push.dart';
 import 'models.dart';
 
 export 'models.dart';
+
+part 'store_api.dart';
+part 'store_carrier.dart';
+part 'store_comms.dart';
+part 'store_shipper.dart';
 
 /// Délai d'une action qui passerait par le serveur (paiement, envoi) : assez long
 /// pour montrer l'état de chargement, assez court pour ne pas faire attendre.
@@ -17,11 +29,48 @@ String _hhmm([DateTime? d]) {
   return '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 }
 
-/// État de l'application et données de démonstration.
+/// État de l'application.
 ///
-/// Le front n'a pas encore de serveur : tout vit en mémoire, le temps de la session.
-/// Chaque méthode ci-dessous correspond à un appel d'API à brancher plus tard.
+/// Sans [api] (mode démonstration), tout vit en mémoire le temps de la session.
+/// Avec [api], tout vient du serveur : le compte, les adresses, les comptes Mobile Money, le
+/// prix et le dossier transporteur (`store_api.dart`), puis, par domaine, les courses et
+/// paiements du chargeur (`store_shipper.dart`), la conduite, les missions et les gains du
+/// transporteur (`store_carrier.dart`), la messagerie, les notifications, le push et les
+/// signalements (`store_comms.dart`). [realtime] pousse les changements pendant la session.
 class AppStore extends ChangeNotifier {
+  AppStore({this.api, this._phoneAuth, this.realtime}) {
+    api?.client.onSessionExpired = () {
+      // Session perdue : le jeton push ne peut plus être retiré chez le serveur (DELETE refusé).
+      // Supprimé chez Firebase, il devient invalide et le serveur l'oublie au prochain envoi refusé.
+      unawaited(comms.push?.deleteToken());
+      _clearAccount();
+      onSignedOut?.call();
+    };
+    if (api != null) _clearAccount();
+  }
+
+  final Backend? api;
+  bool get live => api != null;
+
+  /// Événements du serveur (Socket.IO) ; nul en démonstration et dans la plupart des tests.
+  final Realtime? realtime;
+
+  /// Abonnements au temps réel de la session, coupés à la déconnexion.
+  final _subscriptions = <StreamSubscription<Object?>>[];
+
+  /// État venu du serveur, un objet par domaine (voir les fichiers `store_*.dart`).
+  final shipping = ShipperState();
+  final driving = CarrierState();
+  final comms = CommsState();
+
+  PhoneAuth? _phoneAuth;
+
+  /// Envoi et vérification du code SMS : Firebase, ou simulé (`FAKE_PHONE_AUTH`, tests).
+  PhoneAuth get phoneAuth => _phoneAuth ??= PhoneAuth.fromConfig();
+
+  /// Appelé quand la session expire : l'app revient à l'accueil.
+  VoidCallback? onSignedOut;
+
   Role role = Role.chargeur;
 
   /// Position de l'appareil, connue une fois la localisation autorisée.
@@ -44,7 +93,8 @@ class AppStore extends ChangeNotifier {
     Role.transporteur: [MoneyAccount('mtn', '0196442018', isDefault: true)],
   };
   List<MoneyAccount> accountsOf(Role r) => _accounts[r]!;
-  MoneyAccount accountOf(Role r) => accountsOf(r).firstWhere((a) => a.isDefault, orElse: () => accountsOf(r).first);
+  /// Compte par défaut. Sans compte enregistré : le numéro du profil chez MTN, proposé par défaut.
+  MoneyAccount accountOf(Role r) => accountsOf(r).where((a) => a.isDefault).firstOrNull ?? accountsOf(r).firstOrNull ?? MoneyAccount('mtn', profileOf(r).phone);
   MoneyAccount get account => accountOf(Role.chargeur);
 
   final settings = {'push': true, 'sms': true, 'promo': false, 'bio': true, 'son': true, 'retour': false};
@@ -66,7 +116,14 @@ class AppStore extends ChangeNotifier {
 
   /// Course en cours la plus récente, s'il y en a une.
   Course? get activeCourse => courses.where((c) => c.status.active).firstOrNull;
-  Course course(String? ref) => courses.where((c) => c.ref == ref).firstOrNull ?? activeCourse ?? courses.first;
+
+  /// Course [ref] (référence ou identifiant serveur), sinon la course en cours, sinon la plus récente.
+  /// Sans aucune course (compte neuf en mode serveur) : une course vide, pour ne pas planter.
+  Course course(String? ref) => courseExact(ref) ?? activeCourse ?? courses.firstOrNull ?? Course.empty();
+
+  /// La course de référence ou d'identifiant [ref], sans repli : nulle si elle n'est pas chargée.
+  /// Pour payer ou suivre, jamais une autre course que celle demandée.
+  Course? courseExact(String? ref) => ref == null ? null : courses.where((c) => c.ref == ref || (c.id != null && c.id == ref)).firstOrNull;
 
   /// Nouvelle demande : part de l'adresse de chargement par défaut, livraison à choisir.
   void newDraft() => update(() => draft = Draft(pickup: addresses.where((a) => a.kind == AddressKind.pickup && a.isDefault).firstOrNull?.place ?? here));
@@ -122,8 +179,44 @@ class AppStore extends ChangeNotifier {
   final loadingPhotos = ['demo', 'demo'];
   final deliveryPhotos = <String>[];
 
-  /// Pièces du dossier déjà fournies (indices dans la liste des documents).
-  final documents = {0, 1, 2};
+  // ───────────── Serveur ─────────────
+
+  /// Preuve que le numéro a reçu le SMS, entre le code et la création du compte (ou du mot de passe).
+  String? phoneToken;
+
+  /// Écran où reprendre une session enregistrée, trouvé au lancement.
+  String? resumeRoute;
+
+  List<VehicleCategoryDto> vehicleCategories = const [];
+  List<GoodsCategoryDto> goodsCategories = const [];
+
+  /// Opérateurs Mobile Money acceptés pour payer (clés de [mobileMoney]), d'après `GET /config`.
+  List<String> enabledOperators = mobileMoney.keys.toList();
+
+  /// Taux des frais de paiement ajoutés au montant (`paymentFeeRate` de `GET /config`).
+  /// En démonstration, le taux par défaut du serveur.
+  double paymentFeeRate = kDefaultPaymentFeeRate;
+
+  /// Frais de paiement estimés pour [amount], comme le serveur les calcule.
+  int paymentFee(int amount) => estimatePaymentFee(amount, paymentFeeRate);
+
+  /// Dossier transporteur : DRAFT, PENDING_VERIFICATION, CHANGES_REQUESTED, ACTIVE, REJECTED, SUSPENDED.
+  /// Nul en démonstration, où seul [dossierValidated] compte.
+  String? carrierStatus;
+
+  /// Motif donné par ILT quand le dossier est refusé ou à compléter.
+  String? verificationReason;
+  int verificationHours = 24;
+  String? vehicleId;
+
+  /// Pièces refusées par ILT : type → motif.
+  final rejectedDocuments = <String, String>{};
+
+  /// Photos du véhicule déjà envoyées au serveur.
+  final _sentPhotos = <String>{};
+
+  /// Pièces du dossier déjà fournies (types du serveur : ID_CARD, DRIVING_LICENSE…).
+  final documents = {'ID_CARD', 'DRIVING_LICENSE', 'VEHICLE_REGISTRATION'};
   bool dossierValidated = false;
   int? shipperRating;
 
@@ -213,7 +306,8 @@ class AppStore extends ChangeNotifier {
     ],
   };
   List<Notif> notifsOf(Role r) => _notifs[r]!;
-  int unreadNotifs(Role r) => notifsOf(r).where((n) => n.unread).length;
+  /// Non lues : le compteur du serveur s'il est connu (la liste n'en montre qu'une page).
+  int unreadNotifs(Role r) => (live && r == role ? comms.unreadNotifications : null) ?? notifsOf(r).where((n) => n.unread).length;
 
   void _notify(Role to, IconData icon, String title, String text, String route) =>
       _notifs[to]!.insert(0, Notif('Aujourd’hui', icon, title, text, _hhmm(), route, unread: true));

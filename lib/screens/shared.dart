@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import 'package:url_launcher/url_launcher.dart';
+
+import '../api/backend.dart' show ApiException, LatLng, ReportDto, ReportStatus, carrierReportCategories, shipperRatingReasons, shipperReportCategories;
 import '../data/store.dart';
 import '../routes.dart';
 import '../services/device.dart';
@@ -10,6 +13,7 @@ import '../widgets/extras.dart';
 import '../widgets/forms.dart';
 import '../widgets/layout.dart';
 import '../widgets/ui.dart';
+import 'chat_entry.dart';
 
 // Écrans identiques pour les deux rôles, au contenu près : profil, compte, paramètres,
 // notifications, aide, signalement et notation.
@@ -64,7 +68,11 @@ class ProfilTab extends StatelessWidget {
             ],
           ),
         ),
-        StatRow(c ? [('${store.courses.length}', 'courses'), ('$delivered', 'livrées'), ('4,9', 'note reçue')] : const [('42', 'courses'), ('4,8', 'note'), ('98 %', 'à l’heure')]),
+        StatRow(c
+            ? [('${store.courseCount}', 'courses'), ('$delivered', 'livrées'), (store.live ? '—' : '4,9', 'note reçue')]
+            : store.live
+                ? [('${store.driving.doneTotal}', 'livrées'), ('${store.driving.upcoming.length}', 'à venir'), (formatNumber(store.driving.balance?.balance ?? 0), 'FCFA de solde')]
+                : const [('42', 'courses'), ('4,8', 'note'), ('98 %', 'à l’heure')]),
         Grp(
           c
               ? [
@@ -76,7 +84,7 @@ class ProfilTab extends StatelessWidget {
               : [
                   row(LucideIcons.user, 'Informations personnelles', 'Nom, téléphone', R.infos),
                   row(LucideIcons.truck, 'Mon véhicule', '${store.vehicle.name} · ${store.plate}', R.tVehicule, args: true),
-                  row(LucideIcons.fileText, 'Mes documents', '${store.documents.length} pièces sur 5', R.tDossier, args: true),
+                  row(LucideIcons.fileText, 'Mes documents', '${store.documentsDone} pièces sur ${store.requiredDocuments.length}', R.tDossier, args: true),
                   row(LucideIcons.wallet, 'Compte de versement', wallet, R.comptes),
                 ],
         ),
@@ -90,7 +98,9 @@ class ProfilTab extends StatelessWidget {
           icon: LucideIcons.logOut,
           color: context.c.danger,
           onTap: () async {
-            if (await confirm(context, title: 'Se déconnecter ?', text: 'Tu devras ressaisir ton numéro pour revenir.', action: 'Me déconnecter') && context.mounted) context.reset(R.compte);
+            if (!await confirm(context, title: 'Se déconnecter ?', text: 'Tu devras ressaisir ton numéro pour revenir.', action: 'Me déconnecter') || !context.mounted) return;
+            await store.signOut();
+            if (context.mounted) context.reset(R.compte);
           },
         ),
       ],
@@ -116,7 +126,8 @@ class _InfosScreenState extends State<InfosScreen> {
     final store = context.store;
     final me = store.profileOf(widget.role);
     final name = _name ?? me.name, phone = _phone ?? me.phone, email = _email ?? me.email;
-    final nameError = requiredError(name, 'Indique ton prénom et ton nom.');
+    // Le serveur range séparément prénom et nom : il faut les deux.
+    final nameError = requiredError(name, 'Indique ton prénom et ton nom.') ?? (store.live && name.trim().split(RegExp(r'\s+')).length < 2 ? 'Indique ton prénom et ton nom.' : null);
     return Screen(
       top: const TopBar('Informations personnelles'),
       gap: 16,
@@ -127,14 +138,9 @@ class _InfosScreenState extends State<InfosScreen> {
             setState(() => _tried = true);
             return nameError == null && phoneError(phone) == null && emailError(email) == null;
           },
-          action: () {
-            store.update(() {
-              me
-                ..name = name.trim()
-                ..phone = phone
-                ..email = email.trim()
-                ..company = (_company ?? me.company).trim();
-            });
+          action: () async {
+            await store.saveProfile(widget.role, name: name, phone: phone, email: email, company: _company ?? me.company);
+            if (!context.mounted) return;
             toast(context, 'Informations enregistrées');
             Navigator.pop(context);
           },
@@ -143,7 +149,11 @@ class _InfosScreenState extends State<InfosScreen> {
       children: [
         Center(child: Avatar(name.trim().isEmpty ? '?' : name, size: 72, verified: !widget.role.isChargeur)),
         IfTextField(label: 'Prénom et nom', initialValue: me.name, icon: LucideIcons.user, autofillHints: const [AutofillHints.name], error: _tried ? nameError : null, onChanged: (v) => setState(() => _name = v)),
-        PhoneField(initialValue: me.phone, hint: 'Ce numéro identifie ton compte et reçoit les SMS i-fret.', error: _tried ? phoneError(phone) : null, onChanged: (v) => setState(() => _phone = v)),
+        // Avec le serveur, changer de numéro demande un nouveau code SMS : pas depuis cet écran.
+        if (store.live)
+          Labeled('Numéro de téléphone', child: Sub('+229 ${formatPhone(me.phone)} · il identifie ton compte et reçoit les SMS i-fret.'))
+        else
+          PhoneField(initialValue: me.phone, hint: 'Ce numéro identifie ton compte et reçoit les SMS i-fret.', error: _tried ? phoneError(phone) : null, onChanged: (v) => setState(() => _phone = v)),
         if (widget.role.isChargeur) IfTextField(label: 'Entreprise (facultatif)', initialValue: me.company, icon: LucideIcons.building2, onChanged: (v) => _company = v),
         IfTextField(
           label: 'E-mail (facultatif)',
@@ -178,11 +188,7 @@ class ComptesScreen extends StatelessWidget {
           Opt(
             selected: a.isDefault,
             padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
-            onTap: () => store.update(() {
-              for (final other in accounts) {
-                other.isDefault = other == a;
-              }
-            }),
+            onTap: () => _run(context, () => store.setDefaultAccount(role, a)),
             child: Row(
               spacing: 12,
               children: [
@@ -200,6 +206,15 @@ class ComptesScreen extends StatelessWidget {
         const InfoRow(LucideIcons.lock, 'i-fret ne connaît jamais ton code PIN : tu valides chaque paiement sur ton téléphone.'),
       ],
     );
+  }
+
+  /// Lance un appel au serveur ; son erreur s'affiche en bas d'écran.
+  Future<void> _run(BuildContext context, Future<void> Function() call) async {
+    try {
+      await call();
+    } on ApiException catch (e) {
+      if (context.mounted) toast(context, e.userMessage);
+    }
   }
 
   /// Feuille d'ajout ou de modification d'un compte.
@@ -225,21 +240,15 @@ class ComptesScreen extends StatelessWidget {
                 Text(account == null ? 'Nouveau compte Mobile Money' : 'Modifier le compte', style: Ts.h2),
                 PillWrap(options: mobileMoney.values.toList(), isOn: (o) => o == mobileMoney[operator], onPick: (o) => setState(() => operator = mobileMoney.keys.firstWhere((k) => mobileMoney[k] == o))),
                 PhoneField(label: 'Numéro du compte', initialValue: phone, error: tried ? phoneError(phone) : null, onChanged: (v) => setState(() => phone = v)),
-                Cta(
+                AsyncCta(
                   'Enregistrer',
-                  onTap: () {
+                  validate: () {
                     setState(() => tried = true);
-                    if (phoneError(phone) != null) return;
-                    store.update(() {
-                      if (account == null) {
-                        accounts.add(MoneyAccount(operator, phone, isDefault: accounts.isEmpty));
-                      } else {
-                        account
-                          ..operator = operator
-                          ..phone = phone;
-                      }
-                    });
-                    Navigator.pop(context);
+                    return phoneError(phone) == null;
+                  },
+                  action: () async {
+                    await store.saveAccount(role, account, operator, phone);
+                    if (context.mounted) Navigator.pop(context);
                   },
                 ),
                 // Il faut toujours garder au moins un compte.
@@ -248,12 +257,9 @@ class ComptesScreen extends StatelessWidget {
                     'Supprimer ce compte',
                     icon: LucideIcons.trash2,
                     color: context.c.danger,
-                    onTap: () {
-                      store.update(() {
-                        accounts.remove(account);
-                        if (account.isDefault) accounts.first.isDefault = true;
-                      });
-                      Navigator.pop(context);
+                    onTap: () async {
+                      await _run(context, () => store.removeAccount(role, account));
+                      if (context.mounted) Navigator.pop(context);
                     },
                   ),
               ],
@@ -358,7 +364,12 @@ class ParametresScreen extends StatelessWidget {
           icon: icon,
           title: title,
           subtitle: subtitle,
-          trailing: Sw(value: store.settings[key]!, label: title, onChanged: (v) => store.update(() => store.settings[key] = v)),
+          trailing: Sw(
+            value: store.settings[key]!,
+            label: title,
+            // Notifications de l'application : le jeton push est envoyé ou retiré du serveur.
+            onChanged: (v) => key == 'push' ? store.setPushEnabled(v).catchError((Object _) {}) : store.update(() => store.settings[key] = v),
+          ),
         );
     Widget link(IconData icon, String title, {String? subtitle, String? value, VoidCallback? onTap}) =>
         SetRow(icon: icon, title: title, subtitle: subtitle, value: value, chevron: onTap != null, onTap: onTap);
@@ -420,7 +431,7 @@ class ParametresScreen extends StatelessWidget {
                   if (app != null) store.update(() => store.navApp = app);
                 },
               ),
-            link(LucideIcons.scrollText, 'Conditions et confidentialité', onTap: () => context.go(R.conditions)),
+            link(LucideIcons.scrollText, 'Conditions et confidentialité', onTap: () => context.go(store.live ? R.legal : R.conditions)),
           ]),
         ),
         Padding(
@@ -432,10 +443,20 @@ class ParametresScreen extends StatelessWidget {
               InkWell(
                 onTap: () async {
                   final ok = await confirm(context, title: 'Supprimer ton compte ?', text: 'Tes courses, tes adresses et tes messages seront effacés. Cette action est définitive.', action: 'Supprimer', danger: true);
-                  if (ok && context.mounted) {
-                    toast(context, 'Compte supprimé');
-                    context.reset(R.compte);
+                  if (!ok || !context.mounted) return;
+                  if (store.live) {
+                    final password = await askPassword(context, title: 'Confirme avec ton mot de passe');
+                    if (password == null || !context.mounted) return;
+                    try {
+                      await store.deleteMyAccount(password);
+                    } on ApiException catch (e) {
+                      if (context.mounted) toast(context, e.code == 'INVALID_CREDENTIALS' ? 'Mot de passe incorrect.' : e.userMessage);
+                      return;
+                    }
+                    if (!context.mounted) return;
                   }
+                  toast(context, 'Compte supprimé');
+                  context.reset(R.compte);
                 },
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 8),
@@ -463,6 +484,15 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   bool _unreadOnly = false;
 
   @override
+  void initState() {
+    super.initState();
+    // Avec le serveur, la liste se met à jour à chaque ouverture ; sans réseau, on garde la dernière.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.store.loadNotifications().catchError((Object _) {});
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     final c = widget.role.isChargeur;
     final store = context.store;
@@ -482,14 +512,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           children: [
             Expanded(child: PillWrap(options: ['Toutes', unread], isOn: (o) => (o == unread) == _unreadOnly, onPick: (o) => setState(() => _unreadOnly = o == unread))),
             if (count > 0)
-              TextLink(
-                'Tout lire',
-                onTap: () => store.update(() {
-                  for (final n in all) {
-                    n.unread = false;
-                  }
-                }),
-              ),
+              TextLink('Tout lire', onTap: () => store.markRead(widget.role)),
           ],
         ),
         if (shown.isEmpty) const EmptyCard(LucideIcons.bell, 'Tout est lu', 'Tu n’as aucune notification en attente.'),
@@ -506,9 +529,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   roomy: true,
                   trailing: TimeDot(n.time, unread: n.unread),
                   onTap: () {
-                    store.update(() => n.unread = false);
-                    // Une notification qui renvoie à l'accueil ferme simplement la liste.
-                    n.route == R.t || n.route == R.c ? Navigator.maybePop(context) : context.go(n.route);
+                    store.markRead(widget.role, [n]);
+                    openNotif(context, n);
                   },
                 ),
             ]),
@@ -576,7 +598,7 @@ class _AideScreenState extends State<AideScreen> {
                   spacing: 8,
                   children: [
                     Expanded(child: Cta('Appeler', tone: CtaTone.dark, icon: LucideIcons.phone, height: 44, fontSize: 14, onTap: () => callNumber(context, kAssistancePhone))),
-                    Expanded(child: Cta('Écrire', tone: CtaTone.white, icon: LucideIcons.messageCircle, height: 44, fontSize: 14, onTap: () => context.go(R.chat, args: c ? 'ilt' : 'ilt-t'))),
+                    Expanded(child: Cta('Écrire', tone: CtaTone.white, icon: LucideIcons.messageCircle, height: 44, fontSize: 14, onTap: () => openSupportChat(context))),
                   ],
                 ),
               ),
@@ -616,10 +638,34 @@ class _AideScreenState extends State<AideScreen> {
                     ),
                 ]),
         ),
+        Labeled(
+          'Suivi et documents',
+          child: Grp([
+            SetRow(icon: LucideIcons.triangleAlert, title: 'Mes signalements', subtitle: 'Leur suivi par l’équipe ILT', chevron: true, onTap: () => context.go(c ? R.cSignalements : R.tSignalements)),
+            SetRow(icon: LucideIcons.scrollText, title: 'Conditions et confidentialité', chevron: true, onTap: () => context.go(context.store.live ? R.legal : R.conditions)),
+          ]),
+        ),
       ],
     );
   }
 }
+
+/// Libellé et icône de chaque catégorie de signalement du serveur.
+const _reportKinds = {
+  'GOODS_DAMAGED': ('Marchandise abîmée', LucideIcons.packageX),
+  'MISSING_PACKAGE': ('Colis manquant', LucideIcons.package),
+  'MAJOR_DELAY': ('Retard important', LucideIcons.clock),
+  'PAYMENT_ISSUE': ('Problème de paiement', LucideIcons.banknote),
+  'DRIVER_BEHAVIOR': ('Comportement du transporteur', LucideIcons.user),
+  'VEHICLE_BREAKDOWN': ('Panne du véhicule', LucideIcons.triangleAlert),
+  'ACCIDENT': ('Accident', LucideIcons.circleAlert),
+  'ROAD_DELAY': ('Retard sur la route', LucideIcons.clock),
+  'RECIPIENT_ABSENT': ('Destinataire absent', LucideIcons.user),
+  'GOODS_REFUSED': ('Marchandise refusée', LucideIcons.packageX),
+  'OTHER': ('Autre problème', LucideIcons.circleQuestionMark),
+};
+
+(String, IconData) _reportKind(String category) => _reportKinds[category] ?? ('Autre problème', LucideIcons.circleQuestionMark);
 
 /// Signalement d'un problème à ILT.
 class SignalementScreen extends StatefulWidget {
@@ -650,10 +696,35 @@ class _SignalementScreenState extends State<SignalementScreen> {
   int _kind = 2;
   String _text = '';
   bool _tried = false;
+  bool _withLocation = true;
   final _photos = <String>[];
+
+  /// Envoi au serveur : photos, position si elle est connue et acceptée, puis la référence SIG-….
+  Future<void> _sendLive() async {
+    final store = context.store;
+    final categories = widget.role.isChargeur ? shipperReportCategories : carrierReportCategories;
+    LatLng? location;
+    if (_withLocation) {
+      final here = store.here ?? (await locate()).$2;
+      if (here != null) location = LatLng(here.lat, here.lng);
+    }
+    final ReportDto? report;
+    try {
+      report = await store.sendReport(widget.role, category: categories[_kind], description: _text, photos: List.of(_photos), location: location);
+    } on ApiException {
+      rethrow;
+    } catch (_) {
+      if (mounted) toast(context, 'Une photo n’a pas pu être lue. Retire-la et réessaie.');
+      return;
+    }
+    if (!mounted) return;
+    toast(context, report == null ? 'Signalement envoyé.' : 'Signalement ${report.reference} envoyé. ILT te recontacte très vite.');
+    Navigator.maybePop(context);
+  }
 
   @override
   Widget build(BuildContext context) {
+    final live = context.store.live;
     final kinds = widget.role.isChargeur ? _chargeur : _transporteur;
     final error = _tried ? requiredError(_text, 'Explique ce qui se passe pour qu’ILT puisse t’aider.') : null;
     Widget kind(int i) => Expanded(
@@ -679,15 +750,20 @@ class _SignalementScreenState extends State<SignalementScreen> {
             setState(() => _tried = true);
             return _text.trim().isNotEmpty;
           },
-          action: () {
-            toast(context, 'Signalement envoyé. ILT te recontacte très vite.');
-            Navigator.maybePop(context);
-          },
+          action: live
+              ? _sendLive
+              : () {
+                  toast(context, 'Signalement envoyé. ILT te recontacte très vite.');
+                  Navigator.maybePop(context);
+                },
         ),
-        LinkBtn('Appeler l’assistance', icon: LucideIcons.phone, onTap: () => callNumber(context, kAssistancePhone)),
+        if (live)
+          LinkBtn('Mes signalements', icon: LucideIcons.listOrdered, onTap: () => context.go(widget.role.isChargeur ? R.cSignalements : R.tSignalements))
+        else
+          LinkBtn('Appeler l’assistance', icon: LucideIcons.phone, onTap: () => callNumber(context, kAssistancePhone)),
       ],
       children: [
-        Heading('Que se passe-t-il ?', sub: widget.role.isChargeur ? 'ILT est prévenu tout de suite et te recontacte.' : 'Mission IFR-2611-0042 · ILT est prévenu tout de suite, le chargeur aussi.'),
+        Heading('Que se passe-t-il ?', sub: widget.role.isChargeur || live ? 'ILT est prévenu tout de suite et te recontacte.' : 'Mission IFR-2611-0042 · ILT est prévenu tout de suite, le chargeur aussi.'),
         Column(
           spacing: 10,
           children: [
@@ -707,10 +783,147 @@ class _SignalementScreenState extends State<SignalementScreen> {
           spacing: 8,
           children: [const Text('Photos (facultatif)', style: Ts.b), PhotoStrip(_photos, max: 4, onChanged: () => setState(() {}))],
         ),
-        const Padding(padding: EdgeInsets.symmetric(horizontal: 4), child: InfoRow(LucideIcons.locateFixed, 'Ta position est jointe au signalement.')),
+        if (live)
+          Grp([
+            SetRow(
+              icon: LucideIcons.locateFixed,
+              title: 'Joindre ma position',
+              subtitle: 'Aide ILT à te situer',
+              trailing: Sw(value: _withLocation, label: 'Joindre ma position', onChanged: (v) => setState(() => _withLocation = v)),
+            ),
+          ])
+        else
+          const Padding(padding: EdgeInsets.symmetric(horizontal: 4), child: InfoRow(LucideIcons.locateFixed, 'Ta position est jointe au signalement.')),
       ],
     );
   }
+}
+
+/// Mes signalements : référence, catégorie, statut et réponse de l'équipe ILT.
+class SignalementsScreen extends StatefulWidget {
+  const SignalementsScreen(this.role, {super.key});
+  final Role role;
+
+  @override
+  State<SignalementsScreen> createState() => _SignalementsScreenState();
+}
+
+class _SignalementsScreenState extends State<SignalementsScreen> {
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      try {
+        await context.store.loadReports(widget.role);
+      } on ApiException catch (e) {
+        if (mounted) setState(() => _error = e.userMessage);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = context.store;
+    final reports = store.comms.reports;
+    (String, Tone) status(ReportStatus s) => switch (s) {
+          ReportStatus.open => ('Reçu', Tone.neutral),
+          ReportStatus.inProgress => ('En cours', Tone.warning),
+          ReportStatus.resolved => ('Résolu', Tone.success),
+          ReportStatus.unknown => ('Reçu', Tone.neutral),
+        };
+    return Screen(
+      top: const TopBar('Mes signalements'),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+      foot: [Cta('Signaler un problème', tone: CtaTone.dark, icon: LucideIcons.triangleAlert, onTap: () => context.go(widget.role.isChargeur ? R.cSignalement : R.tSignalement))],
+      children: [
+        if (!store.live)
+          const EmptyCard(LucideIcons.triangleAlert, 'Aucun signalement', 'Tes signalements et leur suivi apparaîtront ici.')
+        else if (!store.comms.reportsLoaded)
+          _error == null ? const SkeletonList() : EmptyCard(LucideIcons.wifiOff, 'Signalements indisponibles', _error!)
+        else if (reports.isEmpty)
+          const EmptyCard(LucideIcons.triangleAlert, 'Aucun signalement', 'Si un problème survient, signale-le : l’équipe ILT te recontacte.')
+        else
+          Grp([
+            for (final r in reports)
+              SetRow(
+                icon: _reportKind(r.category).$2,
+                title: _reportKind(r.category).$1,
+                badge: Tag(status(r.status).$1, tone: status(r.status).$2, height: 22),
+                subtitle: '${r.reference} · ${shortTime(r.createdAt)}\n${r.description}${r.resolutionNote == null ? '' : '\nRéponse d’ILT : ${r.resolutionNote}'}',
+                roomy: true,
+              ),
+          ]),
+      ],
+    );
+  }
+}
+
+/// Ouvre un lien dans le navigateur du téléphone.
+Future<void> _openLink(BuildContext context, String url) async {
+  if (inTest) return;
+  final messenger = ScaffoldMessenger.of(context);
+  var opened = false;
+  try {
+    opened = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+  } catch (_) {}
+  if (!opened) messenger.showSnackBar(const SnackBar(content: Text('Impossible d’ouvrir le document.')));
+}
+
+/// Conditions d'utilisation et politique de confidentialité en vigueur (`/legal/*/current`).
+class LegalScreen extends StatefulWidget {
+  const LegalScreen({super.key});
+
+  @override
+  State<LegalScreen> createState() => _LegalScreenState();
+}
+
+class _LegalScreenState extends State<LegalScreen> {
+  final _versions = <String, String>{};
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final store = context.store;
+      if (!store.live) return;
+      for (final type in ['terms', 'privacy']) {
+        try {
+          final doc = await store.legalDocument(type);
+          if (mounted) setState(() => _versions[type] = 'Version ${doc.version}${doc.publishedAt == null ? '' : ' · ${shortTime(doc.publishedAt!)}'}');
+        } on ApiException {
+          // La version reste inconnue ; l'appui réessaie.
+        }
+      }
+    });
+  }
+
+  /// Le lien du texte ne vaut que quelques minutes : il est redemandé à chaque ouverture.
+  Future<void> _open(String type) async {
+    final store = context.store;
+    if (!store.live) return context.go(R.conditions);
+    try {
+      final doc = await store.legalDocument(type);
+      if (mounted) await _openLink(context, doc.contentUrl);
+    } on ApiException catch (e) {
+      if (mounted) toast(context, e.userMessage);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Screen(
+        top: const TopBar('Conditions et confidentialité'),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+        children: [
+          const Sub('Les versions en vigueur, telles que tu les as acceptées à l’inscription ou depuis leur dernière mise à jour.'),
+          Grp([
+            SetRow(icon: LucideIcons.scrollText, title: 'Conditions d’utilisation', subtitle: _versions['terms'], chevron: true, onTap: () => _open('terms')),
+            SetRow(icon: LucideIcons.lock, title: 'Politique de confidentialité', subtitle: _versions['privacy'], chevron: true, onTap: () => _open('privacy')),
+          ]),
+        ],
+      );
 }
 
 /// Fin de course : confirmation et note de l'autre partie.
@@ -728,12 +941,24 @@ class _NotationScreenState extends State<NotationScreen> {
   late final _tags = _c ? const ['Ponctuel', 'Soigneux', 'Aimable', 'Bonne communication'] : const ['Marchandise prête', 'Paiement rapide', 'Bon accueil', 'Infos exactes'];
   late final _picked = {..._tags.take(2)};
   int _note = 5;
+  String _comment = '';
 
   /// La note envoyée, retour à l'accueil : onglet Courses ou Gains.
-  void _done({required bool rated}) {
+  Future<void> _done({required bool rated}) async {
     final store = context.store;
     if (rated) {
-      store.update(() => _c ? store.course(widget.courseRef).rating = _note : store.shipperRating = _note);
+      if (_c) {
+        // Chargeur : la note part au serveur avec ses raisons (codes de shipperRatingReasons).
+        await store.rateCourse(
+          store.course(widget.courseRef),
+          _note,
+          reasons: [for (final t in _picked) shipperRatingReasons[_tags.indexOf(t)]],
+          comment: _comment,
+        );
+      } else {
+        store.update(() => store.shipperRating = _note);
+      }
+      if (!mounted) return;
       toast(context, 'Merci pour ta note');
     }
     context.home(widget.role, tab: _c ? 1 : 2);
@@ -749,7 +974,7 @@ class _NotationScreenState extends State<NotationScreen> {
       padding: const EdgeInsets.fromLTRB(16, 36, 16, 16),
       foot: [
         AsyncCta('Envoyer ma note', action: () => _done(rated: true)),
-        _c ? LinkBtn('Voir le reçu', onTap: () => context.go(R.cRecu, args: course.ref)) : LinkBtn('Passer', onTap: () => _done(rated: false)),
+        _c ? LinkBtn('Voir le reçu', onTap: () => context.go(R.cRecu, args: course.id ?? course.ref)) : LinkBtn('Passer', onTap: () => _done(rated: false)),
       ],
       children: [
         Column(
@@ -772,7 +997,9 @@ class _NotationScreenState extends State<NotationScreen> {
               child: Semantics(header: true, child: Text(_c ? 'Bien arrivé chez ${course.recipient.split(' ').first}' : 'Livraison validée', textAlign: TextAlign.center, style: Ts.h1)),
             ),
             Sub(
-              _c ? 'Livré à 16:52 · code validé\n${course.route} · ${money(course.total)} réglés' : 'Code correct · 16:52\nCotonou → Parakou · 415 km',
+              _c
+                  ? '${store.live ? 'Livré' : 'Livré à 16:52'} · code validé\n${course.route} · ${money(course.total)} réglés'
+                  : 'Code correct · 16:52\nCotonou → Parakou · 415 km',
               align: TextAlign.center,
             ),
           ],
@@ -817,7 +1044,7 @@ class _NotationScreenState extends State<NotationScreen> {
           ),
         ),
         PillWrap(options: _tags, isOn: _picked.contains, onPick: (t) => setState(() => _picked.contains(t) ? _picked.remove(t) : _picked.add(t))),
-        if (_c) const IfTextField(label: 'Un mot de plus ? (facultatif)', placeholder: 'Ce qui s’est bien ou mal passé…'),
+        if (_c) IfTextField(label: 'Un mot de plus ? (facultatif)', placeholder: 'Ce qui s’est bien ou mal passé…', onChanged: (v) => _comment = v),
       ],
     );
   }

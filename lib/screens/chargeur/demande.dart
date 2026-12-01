@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../api/backend.dart' show ApiException, MissionStatus, PaymentPurpose;
 import '../../data/store.dart';
 import '../../routes.dart';
 import '../../theme/tokens.dart';
@@ -11,6 +12,8 @@ import '../../widgets/forms.dart';
 import '../../widgets/layout.dart';
 import '../../widgets/map.dart';
 import '../../widgets/ui.dart';
+import 'course_live.dart';
+import 'paiement.dart';
 
 // Parcours « créer une demande et payer l'acompte » : cinq étapes, puis paiement et recherche.
 // La demande en cours de saisie vit dans le magasin : chaque étape la complète.
@@ -401,11 +404,16 @@ class _DetailsScreenState extends State<DetailsScreen> {
       steps: const StepHeader(4, 5, 'Date et destinataire'),
       padding: const EdgeInsets.all(16),
       foot: [
-        Cta(
+        AsyncCta(
           'Voir le prix',
-          onTap: () {
+          validate: () {
             setState(() => _tried = true);
-            if (nameError == null && numberError == null) context.go(R.cRecap);
+            return nameError == null && numberError == null;
+          },
+          // Avec le serveur, c'est lui qui chiffre la demande.
+          action: () async {
+            await context.store.priceDraft();
+            if (context.mounted) context.go(R.cRecap);
           },
         ),
       ],
@@ -458,9 +466,67 @@ class _DetailsScreenState extends State<DetailsScreen> {
 class RecapScreen extends StatelessWidget {
   const RecapScreen({super.key});
 
+  /// Code promo : la demande est rechiffrée avec lui ; refusé, le prix reste celui d'avant.
+  Future<void> _promo(BuildContext context) async {
+    final store = context.store;
+    var code = store.draft.promoCode;
+    final entered = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheet) => Padding(
+        padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.viewInsetsOf(sheet).bottom),
+        child: SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 14,
+            children: [
+              const Text('Code promo', style: Ts.h2),
+              IfTextField(
+                label: 'Ton code',
+                initialValue: code,
+                placeholder: 'BIENVENUE',
+                icon: LucideIcons.ticket,
+                inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9_-]')), LengthLimitingTextInputFormatter(32)],
+                onChanged: (v) => code = v.toUpperCase(),
+              ),
+              Cta('Appliquer', onTap: () => Navigator.pop(sheet, code.trim())),
+              if (store.draft.promoCode.isNotEmpty) LinkBtn('Retirer le code', onTap: () => Navigator.pop(sheet, '')),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (entered == null || !context.mounted) return;
+    final previous = store.draft.quote;
+    try {
+      await store.priceDraft(promoCode: entered);
+      if (context.mounted && entered.isNotEmpty) toast(context, 'Code $entered appliqué');
+    } on ApiException catch (e) {
+      store.update(() => store.draft.quote = previous);
+      if (context.mounted) toast(context, e.userMessage);
+    }
+  }
+
+  /// Véhicule conseillé par le serveur : la demande est rechiffrée avec lui.
+  Future<void> _useSuggested(BuildContext context, Vehicle v) async {
+    final store = context.store;
+    final previous = store.draft.vehicle;
+    store.update(() => store.draft.vehicle = v);
+    try {
+      await store.priceDraft();
+    } on ApiException catch (e) {
+      store.update(() => store.draft.vehicle = previous);
+      if (context.mounted) toast(context, e.userMessage);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final d = context.store.draft;
+    final store = context.store;
+    final d = store.draft;
+    final suggestedCode = d.quote?.suggestedCode;
+    final suggested = suggestedCode == null ? null : Vehicle.ofCode(suggestedCode);
     final l10n = MaterialLocalizations.of(context);
     final when = d.scheduled == null ? 'maintenant' : '${l10n.formatMediumDate(d.scheduled!)}, ${l10n.formatTimeOfDay(TimeOfDay.fromDateTime(d.scheduled!), alwaysUse24HourFormat: true)}';
     return Screen(
@@ -521,12 +587,35 @@ class RecapScreen extends StatelessWidget {
                   ],
                 ),
               ),
-              const Row(
+              if (store.live)
+                Row(
+                  spacing: 8,
+                  children: [
+                    const Icon(LucideIcons.ticket, size: 16),
+                    Expanded(
+                      child: Text(
+                        d.promoCode.isEmpty ? 'Un code promo ?' : 'Code ${d.promoCode}${d.discount > 0 ? ' · − ${money(d.discount)}' : ''}',
+                        style: Ts.small.copyWith(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    TextLink(d.promoCode.isEmpty ? 'Ajouter' : 'Modifier', onTap: () => _promo(context)),
+                  ],
+                ),
+              if (suggested != null && suggested != d.vehicle)
+                Row(
+                  spacing: 8,
+                  children: [
+                    const Icon(LucideIcons.truck, size: 16),
+                    Expanded(child: Text('ILT conseille : ${suggested.name.toLowerCase()}', style: Ts.small.copyWith(fontWeight: FontWeight.w600))),
+                    TextLink('Choisir', onTap: () => _useSuggested(context, suggested)),
+                  ],
+                ),
+              Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 spacing: 8,
                 children: [
-                  Padding(padding: EdgeInsets.only(top: 1), child: Icon(LucideIcons.info, size: 14)),
-                  Expanded(child: Text('Le prix final dépend des frais imprévus validés par ILT.', style: Ts.lab)),
+                  const Padding(padding: EdgeInsets.only(top: 1), child: Icon(LucideIcons.info, size: 14)),
+                  Expanded(child: Text(store.live ? 'Le prix final dépend des frais imprévus validés par ILT. Frais de paiement en sus.' : 'Le prix final dépend des frais imprévus validés par ILT.', style: Ts.lab)),
                 ],
               ),
             ],
@@ -575,14 +664,10 @@ class PaiementScreen extends StatefulWidget {
   State<PaiementScreen> createState() => _PaiementScreenState();
 }
 
-class _PaiementScreenState extends State<PaiementScreen> {
-  String? _operator;
-
+class _PaiementScreenState extends State<PaiementScreen> with PayerHolder {
   @override
   Widget build(BuildContext context) {
     final store = context.store;
-    final account = store.accountOf(Role.chargeur);
-    final operator = _operator ?? account.operator;
     final deposit = store.draft.deposit;
     return Screen(
       top: const TopBar('Payer l’acompte'),
@@ -590,10 +675,29 @@ class _PaiementScreenState extends State<PaiementScreen> {
       foot: [
         AsyncCta(
           'Payer ${money(deposit)}',
-          action: () {
-            final course = store.confirmDraft(operator);
-            // Après le paiement, « retour » ramène à l'accueil, pas à l'écran de paiement.
-            Navigator.pushNamedAndRemoveUntil(context, R.cRecherche, ModalRoute.withName(R.c), arguments: course.ref);
+          validate: payer.validate,
+          action: () async {
+            if (!store.live) {
+              final course = store.confirmDraft(payer.operator);
+              // Après le paiement, « retour » ramène à l'accueil, pas à l'écran de paiement.
+              Navigator.pushNamedAndRemoveUntil(context, R.cRecherche, ModalRoute.withName(R.c), arguments: course.ref);
+              return;
+            }
+            final Course course;
+            try {
+              course = await store.orderDraft();
+            } on ApiException catch (e) {
+              // Un montant reste dû sur une course passée : il faut le régler avant de commander.
+              if (e.code == 'OUTSTANDING_BALANCE' && context.mounted) return context.go(R.cMontantDu);
+              rethrow;
+            }
+            if (!context.mounted) return;
+            if (course.serverStatus == MissionStatus.pendingDeposit) {
+              await startPay(context, PayRequest(missionId: course.id!, purpose: PaymentPurpose.deposit, amount: course.deposit, operator: payer.operator, phone: payer.phone, label: 'Acompte'));
+            } else {
+              store.resetDraft();
+              Navigator.pushNamedAndRemoveUntil(context, R.cRecherche, ModalRoute.withName(R.c), arguments: course.id);
+            }
           },
         ),
       ],
@@ -610,10 +714,11 @@ class _PaiementScreenState extends State<PaiementScreen> {
             ],
           ),
         ),
-        PaymentMethodPicker(value: operator, onChanged: (m) => setState(() => _operator = m), phone: account.phone),
+        PaymentTotal(amount: deposit, label: 'Acompte'),
+        payerForm(),
         const Padding(
           padding: EdgeInsets.symmetric(horizontal: 4),
-          child: InfoRow(LucideIcons.lock, 'Tu valides le débit sur ton téléphone avec ton code PIN Mobile Money. i-fret ne voit jamais ton code.'),
+          child: InfoRow(LucideIcons.lock, 'Tu valides le débit sur ton téléphone avec ton code secret Mobile Money. i-fret ne voit jamais ton code.'),
         ),
       ],
     );
@@ -630,6 +735,12 @@ class RechercheScreen extends StatelessWidget {
     final c = context.c;
     final store = context.store;
     final course = store.course(courseRef);
+    // Mode serveur : l'étape vient du serveur (temps réel), plus de bouton d'aperçu.
+    final s = store.live ? course.serverStatus : null;
+    // L'acompte se paie sur la course exacte, jamais sur celle du repli de course().
+    final unpaid = s == MissionStatus.pendingDeposit && store.courseExact(courseRef) != null;
+    final relay = s == MissionStatus.awaitingDecision;
+    final over = s == MissionStatus.cancelled || s == MissionStatus.expired;
     Widget ring(double phase) => Loop(
           duration: const Duration(milliseconds: 2400),
           phase: phase,
@@ -654,7 +765,7 @@ class RechercheScreen extends StatelessWidget {
           child: Padding(padding: EdgeInsets.all(inset), child: DecoratedBox(decoration: BoxDecoration(color: color, shape: BoxShape.circle))),
         );
 
-    return Scaffold(
+    final page = Scaffold(
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
@@ -668,8 +779,12 @@ class RechercheScreen extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     child: Row(
                       children: [
-                        Expanded(child: Tag('Acompte payé · ${money(course.deposit)}', tone: Tone.success, icon: LucideIcons.circleCheck, height: 32)),
-                        TextLink('Reçu', onTap: () => context.go(R.cRecu, args: course.ref)),
+                        Expanded(
+                          child: unpaid
+                              ? Tag('Acompte à payer · ${money(course.deposit)}', tone: Tone.warning, icon: LucideIcons.clock, height: 32)
+                              : Tag('Acompte payé · ${money(course.deposit)}', tone: Tone.success, icon: LucideIcons.circleCheck, height: 32),
+                        ),
+                        if (!unpaid) TextLink('Reçu', onTap: () => context.go(R.cRecu, args: course.id ?? course.ref)),
                       ],
                     ),
                   ),
@@ -718,20 +833,50 @@ class RechercheScreen extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     spacing: 10,
                     children: [
-                      const Tag('Rayon 5 km · palier 1 sur 3', tone: Tone.neutral),
-                      Semantics(header: true, liveRegion: true, child: const Text('On cherche ton transporteur…', style: Ts.h1)),
-                      Sub('Ta demande ${course.ref} est partie aux transporteurs vérifiés autour de ${course.from.name}. Le premier qui accepte prend la mission.'),
+                      if (!store.live) const Tag('Rayon 5 km · palier 1 sur 3', tone: Tone.neutral) else if (s != null) Tag(missionStatusLabel(s), tone: Tone.neutral),
+                      Semantics(
+                        header: true,
+                        liveRegion: true,
+                        child: Text(
+                          switch (s) {
+                            MissionStatus.pendingDeposit => 'Paie l’acompte pour lancer la recherche',
+                            MissionStatus.awaitingDecision => 'L’équipe ILT prend le relais',
+                            MissionStatus.cancelled => 'Demande annulée',
+                            MissionStatus.expired => 'Demande expirée',
+                            _ => 'On cherche ton transporteur…',
+                          },
+                          style: Ts.h1,
+                        ),
+                      ),
+                      Sub(switch (s) {
+                        MissionStatus.pendingDeposit => 'Ta demande ${course.ref} est prête. Elle part aux transporteurs dès que ton acompte est confirmé.',
+                        MissionStatus.awaitingDecision => 'Aucun transporteur n’a encore accepté ${course.ref}. Notre équipe cherche une solution et te prévient. Tu peux aussi annuler gratuitement : ton acompte est remboursé en entier.',
+                        MissionStatus.cancelled || MissionStatus.expired => 'Ta demande ${course.ref} est close. L’acompte payé t’est remboursé.',
+                        _ => 'Ta demande ${course.ref} est partie aux transporteurs vérifiés autour de ${course.from.name}. Le premier qui accepte prend la mission.',
+                      }),
                       const SizedBox(height: 6),
                       // Aperçu de la maquette : en production, l'acceptation arrive du serveur.
-                      Cta(
-                        'Aperçu : un transporteur accepte',
-                        tone: CtaTone.outline,
-                        onTap: () {
-                          store.carrierAccepts(course);
-                          Navigator.pushReplacementNamed(context, R.cSuivi, arguments: course.ref);
-                        },
-                      ),
-                      LinkBtn('Annuler la demande', onTap: () => context.go(R.cAnnulation, args: course.ref)),
+                      if (!store.live)
+                        Cta(
+                          'Aperçu : un transporteur accepte',
+                          tone: CtaTone.outline,
+                          onTap: () {
+                            store.carrierAccepts(course);
+                            Navigator.pushReplacementNamed(context, R.cSuivi, arguments: course.ref);
+                          },
+                        )
+                      else if (unpaid)
+                        Cta(
+                          'Payer l’acompte',
+                          // Le chargeur choisit à nouveau l'opérateur et le numéro à débiter.
+                          onTap: () {
+                            final account = store.accountOf(Role.chargeur);
+                            context.go(R.cPayer, args: PayRequest(missionId: course.id!, purpose: PaymentPurpose.deposit, amount: course.deposit, operator: account.operator, phone: account.phone, label: 'Acompte'));
+                          },
+                        )
+                      else if (over)
+                        Cta('Retour à l’accueil', tone: CtaTone.outline, onTap: () => context.home(Role.chargeur)),
+                      if (!over) LinkBtn(relay ? 'Annuler gratuitement' : 'Annuler la demande', onTap: () => context.go(R.cAnnulation, args: course.id ?? course.ref)),
                     ],
                   ),
                 ),
@@ -741,5 +886,7 @@ class RechercheScreen extends StatelessWidget {
         ),
       ),
     );
+    // Transporteur trouvé : on passe au suivi dès que le serveur le dit.
+    return store.live ? MissionFollower(courseRef: courseRef, leave: (s) => s.hasDriver || s == MissionStatus.delivered || s == MissionStatus.closed || s == MissionStatus.disputed, child: page) : page;
   }
 }

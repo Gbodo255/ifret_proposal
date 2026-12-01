@@ -15,3 +15,89 @@ A few resources to get you started if this is your first Flutter project:
 For help getting started with Flutter development, view the
 [online documentation](https://docs.flutter.dev/), which offers tutorials,
 samples, guidance on mobile development, and a full API reference.
+
+## Brancher l'app sur le serveur (ifret_backend_v2)
+
+Par défaut, l'app fonctionne avec ses données de démonstration, gardées en mémoire. Pour la brancher sur le serveur :
+
+```sh
+# 1. Lancer le backend local (dans ifret_backend_v2, avec Docker Desktop)
+docker compose up -d && docker compose --profile app up -d
+
+# 2. Lancer l'app sur l'émulateur Android
+flutter run --dart-define=DATA_SOURCE=api \
+  --dart-define=API_BASE_URL=http://10.0.2.2:3000 \
+  --dart-define=UPLOAD_HOST=10.0.2.2:9000
+```
+
+| Variable (`--dart-define`) | Rôle |
+|---|---|
+| `DATA_SOURCE=api` | Branche l'app sur le serveur (`demo` par défaut). |
+| `API_BASE_URL` | Racine du serveur, sans `/api/v1`. Valeurs : `http://10.0.2.2:3000` sur l'émulateur Android, `http://localhost:3000` sur le simulateur iOS ou en web, `http://<IP du PC>:3000` sur un vrai téléphone. |
+| `UPLOAD_HOST` | Développement local seulement. Remplace l'hôte des liens d'envoi de fichiers, signés pour `minio:9000` ou `localhost:9000` : par exemple `10.0.2.2:9000` ou `<IP du PC>:9000`. |
+| `FAKE_PHONE_AUTH=true` | Pour un serveur local sans compte de service Firebase : tout code à 6 chiffres passe. Sans cette variable, le code est envoyé et vérifié par Firebase Phone Auth (voir plus bas). |
+
+Tout passe désormais par le serveur :
+
+- **Compte** : inscription (avec mot de passe), connexion, mot de passe oublié, reprise de session, profil, comptes Mobile Money.
+- **Chargeur** : adresses, devis (avec code promo), commande, acompte et solde par Mobile Money (voir « Paiements » plus bas ; solde à distance ou avec le code du transporteur), suivi en direct, ajustements, annulation (avec aperçu de la retenue), reste dû, notation, reçus PDF, réclamations.
+- **Transporteur** : dossier (véhicule, pièces, compte de versement, envoi à ILT, suivi de la vérification), passage en ligne (le véhicule validé lui est attribué automatiquement), envoi des positions, offres en direct, étapes de mission (photos, ajustements, QR du solde, code de livraison), notation, gains, relevé et retraits.
+- **Commun** : temps réel (Socket.IO), chat de mission et assistance, notifications et push (Firebase Cloud Messaging), signalements avec photos, textes légaux.
+
+Le mode démonstration (sans `DATA_SOURCE=api`) est inchangé.
+
+### Paiements
+
+FedaPay est l'agrégateur par défaut, KKiaPay reste en secours. Seul le serveur dit qu'un paiement a réussi.
+
+- **Avant de payer**, le chargeur choisit l'opérateur (seulement ceux de `enabledOperators` dans `GET /config`) et saisit le numéro à débiter (`PayerForm`, prérempli avec son compte Mobile Money par défaut). L'écran montre le montant, les frais de paiement estimés (`paymentFeeRate` de `GET /config`, arrondis au franc supérieur) et le total à valider sur le téléphone. Les frais sont à la charge du chargeur, en plus du montant.
+- **FedaPay** : `POST /missions/:id/payments` (`Idempotency-Key`) rend un paiement `PROCESSING` sans `widget`. Le serveur a déjà envoyé la demande sur le téléphone du payeur, qui la valide avec son code secret. L'écran d'attente affiche le total facturé par le serveur (`chargedAmount`, dont `customerFee`), puis suit le statut par l'événement `payment:status`, et en secours par `GET /payments/:id` toutes les 4 s.
+- **KKiaPay (secours)** : quand le paiement revient avec un `widget` (réglage serveur `payments.gateway = KKIAPAY`), l'app ouvre le widget KKiaPay puis appelle `POST /payments/:id/check`. Voir [docs/kkiapay-sdk.md](docs/kkiapay-sdk.md).
+
+Limite en local : le serveur signe aussi les liens de lecture des fichiers (photos, reçus, textes légaux) pour l'hôte de son `R2_ENDPOINT` (`minio:9000` dans le profil Docker `app`). Ces liens ne s'ouvrent donc pas hors du PC, sur l'émulateur comme sur un téléphone, tant que `UPLOAD_HOST` ne corrige que les envois. Pour tout voir, il faut lancer l'API et le worker sur le PC avec `R2_ENDPOINT=http://<IP du PC>:9000`. La procédure complète est dans [docs/test-telephone.md](docs/test-telephone.md) : clés Firebase et FedaPay sandbox (numéros 64000001 et 66000001, webhook par tunnel), secours KKiaPay, numéro de test +229 01 62 60 13 09 (code 142536), approbation du transporteur dans le back-office, parcours en 8 étapes et cas limites.
+
+## Firebase (Android et iOS)
+
+L'app utilise le projet Firebase `ifret-39a7b`, avec l'identifiant `com.ilt.ifret` sur Android et iOS. Firebase sert à vérifier le numéro par SMS (Phone Auth) ; la session de l'app reste celle du serveur. Le web n'utilise pas Firebase.
+
+Mise en place, une fois, depuis la racine du projet (CLI Firebase connectée) :
+
+```sh
+dart pub global activate flutterfire_cli
+flutter pub add firebase_core firebase_auth
+flutterfire configure --project=ifret-39a7b --platforms=android,ios \
+  --android-package-name=com.ilt.ifret --ios-bundle-id=com.ilt.ifret --yes
+```
+
+La commande enregistre les apps `com.ilt.ifret` dans le projet si besoin, puis écrit `lib/firebase_options.dart`, `android/app/google-services.json`, `ios/Runner/GoogleService-Info.plist` et le plugin Gradle `google-services`. Ces fichiers ne contiennent pas de secret : ils se commitent.
+
+Dans la console Firebase :
+
+- **Authentication → Méthode de connexion** : activer **Téléphone**. Ajouter des numéros de test (avec leur code) pour développer sans envoyer de vrais SMS.
+- **Android** : ajouter les empreintes SHA-1 et SHA-256 de l'app `com.ilt.ifret`. Celles du poste : `cd android && ./gradlew signingReport`. Celles de la Play Console (signature de l'app et clé d'importation) une fois la clé réinitialisée. Sans elles, Firebase refuse l'envoi du SMS.
+- **iOS** : envoyer la clé APNs (Paramètres du projet → Cloud Messaging), et ajouter dans `ios/Runner/Info.plist` le schéma d'URL « ID d'application encodé » (`app-1-…-ios-…`, affiché dans les paramètres de l'app iOS) pour la vérification reCAPTCHA de secours.
+
+Côté serveur (`ifret_backend_v2/.env`, jamais commité) : `FIREBASE_PROJECT_ID=ifret-39a7b`, `FIREBASE_CLIENT_EMAIL` et `FIREBASE_PRIVATE_KEY`, tirés d'une clé de compte de service (Paramètres du projet → Comptes de service → Générer une clé privée). Sans eux, le serveur local n'accepte que les jetons simulés (`FAKE_PHONE_AUTH=true` dans l'app).
+
+## Tests contre le serveur réel
+
+Ces tests sont sautés par défaut. Il faut d'abord lancer l'API et le worker de `ifret_backend_v2` en local, avec le faux Firebase et la fausse passerelle FedaPay, c'est-à-dire sans clés dans `.env`.
+
+Pour que le parcours du transporteur fasse approuver son dossier, il faut un membre de l'équipe dont le TOTP est connu. Le script suivant le crée et affiche les variables à ajouter à la commande :
+
+```sh
+(cd ../ifret_backend_v2 && node --env-file=.env ../ifret_proposal/test/api/live_admin.mjs)
+# --dart-define=ADMIN_EMAIL=… --dart-define=ADMIN_PASSWORD=… --dart-define=ADMIN_TOTP_SECRET=…
+
+flutter test test/api/backend_live_test.dart --dart-define=API_LIVE=true \
+  --dart-define=API_BASE_URL=http://localhost:3000 --dart-define=UPLOAD_HOST=localhost:9000 \
+  <variables ADMIN_* affichées par le script>
+```
+
+Les parcours couverts :
+
+- **Chargeur** : inscription, connexion, adresse, devis et mot de passe oublié. Puis commande (`PENDING_DEPOSIT`), liste et détail, acompte par FedaPay (paiement `PROCESSING` sans widget, frais ajoutés par le serveur ; la même clé d'idempotence rend le même paiement), aperçu et annulation gratuite. Le `mission:status` est reçu par le socket.
+- **Transporteur** : dossier complet et envoyé. Avec les variables `ADMIN_*` : approbation, passage en ligne, position, offres, retour hors ligne, gains, relevé et retraits.
+- **Messagerie** : assistance, signalement avec photo, notifications, conditions.
+
+La fausse passerelle FedaPay garde le paiement en cours, comme un payeur qui n'a pas encore validé : le parcours s'arrête donc à l'envoi de la demande d'acompte. Le parcours complet se teste à la main, sur téléphone.

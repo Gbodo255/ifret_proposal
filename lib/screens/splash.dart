@@ -34,6 +34,9 @@ class SplashScreen extends StatefulWidget {
 class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderStateMixin {
   late final _controller = AnimationController(vsync: this, duration: const Duration(milliseconds: 4600));
   late final Future<(LocationStatus, Place?)> _location = locate();
+
+  /// Session enregistrée, reprise pendant l'animation.
+  late final Future<String?> _session = context.store.restoreSession();
   bool _started = false;
 
   @override
@@ -41,6 +44,7 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
     super.didChangeDependencies();
     if (_started) return;
     _started = true;
+    _session.ignore(); // lancée tout de suite, attendue à la fin de l'animation
     // Les photos de l'onboarding se chargent pendant l'animation : aucun temps mort ensuite.
     for (final image in onboardingImages) {
       precacheImage(AssetImage(image), context);
@@ -59,10 +63,19 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
   /// Vers l'onboarding si la localisation est déjà autorisée, sinon vers l'écran qui la demande.
   Future<void> _leave() async {
     final (status, here) = await _location;
+    final resume = await _session;
     if (!mounted) return;
     final store = context.store;
-    if (here != null) store.update(() => store.here = here);
+    store.update(() {
+      if (here != null) store.here = here;
+      store.resumeRoute = resume;
+    });
     final granted = status == LocationStatus.granted;
+    // Déjà connecté et localisé : directement sur son accueil.
+    if (granted && resume != null) {
+      Navigator.of(context).pushReplacementNamed(resume);
+      return;
+    }
     Navigator.of(context).pushReplacement(
       PageRouteBuilder<void>(
         settings: RouteSettings(name: granted ? R.onboarding : R.gate),
