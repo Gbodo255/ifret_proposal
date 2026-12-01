@@ -127,6 +127,9 @@ extension StoreCarrier on AppStore {
           if (current != null && current.id == e.missionId) {
             update(() => current.status = e.to);
             _ignore(openMission(e.missionId));
+          } else if (e.to.hasDriver && !_d.inProgress) {
+            // Mission confiée par l'équipe ILT (réattribution) : elle devient la mission en cours.
+            _ignore(openMission(e.missionId));
           }
           if (e.to.isFinal || e.to == MissionStatus.delivered || e.to == MissionStatus.searching) {
             _ignore(loadMissions());

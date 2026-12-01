@@ -171,4 +171,14 @@ void main() {
     expect(store.driving.current!.status, MissionStatus.inTransit);
     expect(store.driving.current!.detail, isNotNull);
   });
+
+  test('mission confiée par ILT : mission:status la fait apparaître', () async {
+    final (store, carrier, rt, _) = await _signedIn();
+    expect(store.driving.current, isNull);
+    carrier.status = 'TO_PICKUP';
+    rt.emit(RealtimeEvent.missionStatus, {'missionId': 'mi1', 'reference': 'MI', 'from': 'SEARCHING', 'to': 'TO_PICKUP', 'actorType': 'ADMIN'});
+    await _settle();
+    expect(store.driving.current!.status, MissionStatus.toPickup);
+    expect(store.driving.inProgress, isTrue);
+  });
 }
