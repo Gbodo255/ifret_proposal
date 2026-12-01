@@ -53,6 +53,9 @@ class CarrierBackend {
   Map<String, Object?>? rating;
   String? cancelReason;
 
+  /// Mission programmée : l'acceptation la laisse ACCEPTED (à venir), le transporteur reste en ligne.
+  String? scheduledAt;
+
   Map<String, dynamic> _body(http.Request r) => r.body.isEmpty ? {} : jsonDecode(r.body) as Map<String, dynamic>;
 
   Map<String, Object?> _availability() => {
@@ -67,7 +70,7 @@ class CarrierBackend {
         'id': 'mi1',
         'reference': 'MI-261201-4F7K',
         'status': status,
-        'scheduledAt': null,
+        'scheduledAt': scheduledAt,
         'pickup': {..._place('Port autonome de Cotonou', 6.3486, 2.4313), 'contactName': 'Koffi', 'contactPhone': '+2290197000012'},
         'dropoff': _place('Marché Arzèkè, Parakou', 9.33, 2.6283),
         'recipient': {'name': 'Aïcha Bio', 'phone': '+2290196000034'},
@@ -100,7 +103,7 @@ class CarrierBackend {
         'id': 'mi1',
         'reference': 'MI-261201-4F7K',
         'status': status,
-        'scheduledAt': null,
+        'scheduledAt': scheduledAt,
         'pickupAddress': 'Port autonome de Cotonou',
         'dropoffAddress': 'Marché Arzèkè, Parakou',
         'vehicleCategory': {'id': 'vc-truck', 'code': 'TRUCK_10T', 'nameKey': 'x'},
@@ -143,9 +146,10 @@ class CarrierBackend {
       final offer = offers.where((o) => o['dispatchId'] == m[1]).firstOrNull;
       if (offer == null) return const FakeError(409, 'MISSION_ALREADY_TAKEN');
       offers.remove(offer);
-      status = 'TO_PICKUP';
-      availability = 'ON_MISSION';
-      return {'dispatchId': m[1], 'missionId': offer['missionId'], 'reference': offer['reference'], 'status': 'TO_PICKUP', 'scheduledAt': null};
+      // Comme driver-dispatches.service.ts : une mission immédiate part aussitôt vers le chargement.
+      status = scheduledAt == null ? 'TO_PICKUP' : 'ACCEPTED';
+      if (scheduledAt == null) availability = 'ON_MISSION';
+      return {'dispatchId': m[1], 'missionId': offer['missionId'], 'reference': offer['reference'], 'status': status, 'scheduledAt': scheduledAt};
     });
     s.on('POST', 'driver/dispatches/([^/]+)/decline', (r, m) {
       offers.removeWhere((o) => o['dispatchId'] == m[1]);
@@ -153,10 +157,11 @@ class CarrierBackend {
     });
     s.on('GET', 'driver/missions', (r, m) {
       final scope = r.url.queryParameters['scope'];
-      final current = status != null && ['ACCEPTED', 'TO_PICKUP', 'AT_PICKUP', 'IN_TRANSIT', 'AT_DESTINATION', 'BALANCE_PAID'].contains(status);
+      final current = status != null && ['TO_PICKUP', 'AT_PICKUP', 'IN_TRANSIT', 'AT_DESTINATION', 'BALANCE_PAID'].contains(status);
       final done = status == 'DELIVERED' || status == 'CLOSED';
       final items = switch (scope) {
         'CURRENT' when current => [summary()],
+        'UPCOMING' when status == 'ACCEPTED' => [summary()],
         'DONE' when done => [summary()],
         _ => <Object?>[],
       };

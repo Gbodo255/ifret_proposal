@@ -135,11 +135,12 @@ extension StoreCarrier on AppStore {
           if (current != null && current.id == e.missionId) {
             update(() => current.status = e.to);
             _ignore(openMission(e.missionId));
-          } else if (e.to.hasDriver && !_d.inProgress) {
+          } else if (e.to.hasDriver && e.to != MissionStatus.accepted && !_d.inProgress) {
             // Mission confiée par l'équipe ILT (réattribution) : elle devient la mission en cours.
+            // Programmée (ACCEPTED), elle rejoint les missions à venir (rechargées plus bas).
             _ignore(openMission(e.missionId));
           }
-          if (e.to.isFinal || e.to == MissionStatus.delivered || e.to == MissionStatus.searching) {
+          if (e.to.isFinal || e.to == MissionStatus.delivered || e.to == MissionStatus.searching || e.to == MissionStatus.accepted) {
             _ignore(loadMissions());
             _ignore(loadAvailability());
           }
@@ -297,10 +298,31 @@ extension StoreCarrier on AppStore {
 
   Mission? offer(String? dispatchId) => _d.offers.where((m) => m.dispatchId == dispatchId).firstOrNull;
 
-  /// Accepte l'offre : la mission devient la mission en cours. 409 MISSION_ALREADY_TAKEN : l'offre disparaît.
+  /// Accepte l'offre. Mission immédiate : elle devient la mission en cours. Mission programmée
+  /// (ACCEPTED) : elle rejoint les missions à venir et le transporteur reste en ligne, comme le
+  /// serveur le dit. 409 MISSION_ALREADY_TAKEN : l'offre disparaît.
   Future<Mission> acceptOffer(Mission offer) async {
     try {
       final accepted = await _api.acceptDispatch(offer.dispatchId!);
+      if (accepted.status == MissionStatus.accepted) {
+        update(() {
+          _d.offers.removeWhere((m) => m.id == offer.id);
+          offer.status = accepted.status;
+          _d.upcoming
+            ..removeWhere((m) => m.id == offer.id)
+            ..add(offer);
+        });
+        try {
+          final mission = Mission.fromDetail(await _api.driverMission(accepted.missionId));
+          update(() {
+            final i = _d.upcoming.indexWhere((m) => m.id == mission.id);
+            if (i >= 0) _d.upcoming[i] = mission;
+          });
+          return mission;
+        } on ApiException {
+          return offer;
+        }
+      }
       update(() {
         _d.offers.removeWhere((m) => m.id == offer.id);
         offer.status = accepted.status;

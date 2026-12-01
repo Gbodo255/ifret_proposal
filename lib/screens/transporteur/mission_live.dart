@@ -119,7 +119,13 @@ class _LiveMissionScreenState extends State<LiveMissionScreen> {
     setState(() => _accepting = true);
     try {
       final mission = await store.acceptOffer(offer);
-      if (mounted) _next(context, mission);
+      if (!mounted) return;
+      if (mission.status == MissionStatus.accepted) {
+        // Mission programmée : elle attend dans « À venir », le transporteur reste disponible.
+        toast(context, 'Mission acceptée pour ${whenLabel(mission.scheduledAt)}. Elle est dans tes missions à venir.');
+        return context.home(Role.transporteur, tab: 1);
+      }
+      _next(context, mission);
     } on ApiException catch (e) {
       if (mounted) toast(context, e.userMessage);
     } finally {
