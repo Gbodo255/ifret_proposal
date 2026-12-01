@@ -184,7 +184,7 @@ class MissionOptions {
       MissionOptions(loading: j['loading'] == true, unloading: j['unloading'] == true, floorsCount: asInt(j['floorsCount']), isUrgent: j['isUrgent'] == true);
 }
 
-/// Montants en FCFA, frais KKiaPay non compris (ils s'ajoutent, à la charge du chargeur).
+/// Montants en FCFA, frais de paiement non compris (ils s'ajoutent, à la charge du chargeur).
 class MissionAmounts {
   const MissionAmounts({
     required this.price,
@@ -491,7 +491,7 @@ class CancellationPreviewDto {
   final int depositPaid;
   final int retainedAmount;
 
-  /// Remboursé au chargeur, frais KKiaPay non compris.
+  /// Remboursé au chargeur, frais de paiement non compris.
   final int refundAmount;
 
   factory CancellationPreviewDto.fromJson(Json j) => CancellationPreviewDto(

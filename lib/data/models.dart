@@ -92,6 +92,16 @@ class MoneyAccount {
 
 const mobileMoney = {'mtn': 'MTN MoMo', 'moov': 'Moov Money', 'celtiis': 'Celtiis Cash'};
 
+/// Taux des frais de paiement du serveur par défaut (`payments.fedapay_fee_rate`).
+const kDefaultPaymentFeeRate = 0.015;
+
+/// Frais de paiement que le serveur ajoutera à [amount] : arrondis au franc supérieur, comme
+/// `customerFeeFor` côté serveur (50 000 × 0,015 donne 750, pas 751).
+int estimatePaymentFee(int amount, double rate) {
+  if (!rate.isFinite || rate <= 0 || amount <= 0) return 0;
+  return double.parse((amount * rate).toStringAsFixed(6)).ceil();
+}
+
 /// Catégories de marchandises affichées, avec leur code dans le catalogue du serveur.
 const goodsCodes = {'Alimentaire': 'FOOD', 'Matériaux': 'MATERIALS', 'Électroménager': 'APPLIANCES', 'Textile': 'TEXTILE', 'Mobilier': 'FURNITURE', 'Autre': 'OTHER'};
 

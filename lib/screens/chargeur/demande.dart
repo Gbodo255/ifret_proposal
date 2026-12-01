@@ -615,7 +615,7 @@ class RecapScreen extends StatelessWidget {
                 spacing: 8,
                 children: [
                   const Padding(padding: EdgeInsets.only(top: 1), child: Icon(LucideIcons.info, size: 14)),
-                  Expanded(child: Text(store.live ? 'Le prix final dépend des frais imprévus validés par ILT. Frais KKiaPay en sus.' : 'Le prix final dépend des frais imprévus validés par ILT.', style: Ts.lab)),
+                  Expanded(child: Text(store.live ? 'Le prix final dépend des frais imprévus validés par ILT. Frais de paiement en sus.' : 'Le prix final dépend des frais imprévus validés par ILT.', style: Ts.lab)),
                 ],
               ),
             ],
@@ -664,14 +664,10 @@ class PaiementScreen extends StatefulWidget {
   State<PaiementScreen> createState() => _PaiementScreenState();
 }
 
-class _PaiementScreenState extends State<PaiementScreen> {
-  String? _operator;
-
+class _PaiementScreenState extends State<PaiementScreen> with PayerHolder {
   @override
   Widget build(BuildContext context) {
     final store = context.store;
-    final account = store.accountOf(Role.chargeur);
-    final operator = _operator ?? account.operator;
     final deposit = store.draft.deposit;
     return Screen(
       top: const TopBar('Payer l’acompte'),
@@ -679,9 +675,10 @@ class _PaiementScreenState extends State<PaiementScreen> {
       foot: [
         AsyncCta(
           'Payer ${money(deposit)}',
+          validate: payer.validate,
           action: () async {
             if (!store.live) {
-              final course = store.confirmDraft(operator);
+              final course = store.confirmDraft(payer.operator);
               // Après le paiement, « retour » ramène à l'accueil, pas à l'écran de paiement.
               Navigator.pushNamedAndRemoveUntil(context, R.cRecherche, ModalRoute.withName(R.c), arguments: course.ref);
               return;
@@ -696,7 +693,7 @@ class _PaiementScreenState extends State<PaiementScreen> {
             }
             if (!context.mounted) return;
             if (course.serverStatus == MissionStatus.pendingDeposit) {
-              await startPay(context, PayRequest(missionId: course.id!, purpose: PaymentPurpose.deposit, amount: course.deposit, operator: operator, phone: account.phone, label: 'Acompte'));
+              await startPay(context, PayRequest(missionId: course.id!, purpose: PaymentPurpose.deposit, amount: course.deposit, operator: payer.operator, phone: payer.phone, label: 'Acompte'));
             } else {
               store.resetDraft();
               Navigator.pushNamedAndRemoveUntil(context, R.cRecherche, ModalRoute.withName(R.c), arguments: course.id);
@@ -717,12 +714,12 @@ class _PaiementScreenState extends State<PaiementScreen> {
             ],
           ),
         ),
-        PaymentMethodPicker(value: operator, onChanged: (m) => setState(() => _operator = m), phone: account.phone),
+        PaymentTotal(amount: deposit, label: 'Acompte'),
+        payerForm(),
         const Padding(
           padding: EdgeInsets.symmetric(horizontal: 4),
-          child: InfoRow(LucideIcons.lock, 'Tu valides le débit sur ton téléphone avec ton code PIN Mobile Money. i-fret ne voit jamais ton code.'),
+          child: InfoRow(LucideIcons.lock, 'Tu valides le débit sur ton téléphone avec ton code secret Mobile Money. i-fret ne voit jamais ton code.'),
         ),
-        if (store.live) const Padding(padding: EdgeInsets.symmetric(horizontal: 4), child: InfoRow(LucideIcons.info, kKkiapayFees)),
       ],
     );
   }
@@ -871,9 +868,10 @@ class RechercheScreen extends StatelessWidget {
                       else if (unpaid)
                         Cta(
                           'Payer l’acompte',
+                          // Le chargeur choisit à nouveau l'opérateur et le numéro à débiter.
                           onTap: () {
                             final account = store.accountOf(Role.chargeur);
-                            startPay(context, PayRequest(missionId: course.id!, purpose: PaymentPurpose.deposit, amount: course.deposit, operator: account.operator, phone: account.phone, label: 'Acompte'));
+                            context.go(R.cPayer, args: PayRequest(missionId: course.id!, purpose: PaymentPurpose.deposit, amount: course.deposit, operator: account.operator, phone: account.phone, label: 'Acompte'));
                           },
                         )
                       else if (over)

@@ -16,13 +16,41 @@ import '../../widgets/ui.dart';
 import 'home.dart';
 
 // Paiements du chargeur en mode serveur : un seul module pour l'acompte, le solde et le reste dû.
-// Le serveur ouvre le paiement, le widget KKiaPay le fait valider, puis seul le serveur dit s'il
-// a réussi (`payment:status`, ou `GET /payments/:id` en secours).
+// Le chargeur choisit l'opérateur et le numéro à débiter ; le serveur ouvre le paiement et, avec
+// FedaPay, envoie lui-même la demande sur ce téléphone. En secours (KKiaPay), il rend un widget
+// que l'app ouvre. Seul le serveur dit si le paiement a réussi (`payment:status`, ou
+// `GET /payments/:id` en secours).
 
-/// Mention à montrer avant chaque paiement : les frais de KKiaPay ne sont pas compris.
-const kKkiapayFees = 'Les frais KKiaPay s’ajoutent au montant affiché, à ta charge.';
+/// Mention des frais quand leur montant n'est pas connu d'avance.
+const kPaymentFees = 'Les frais de paiement s’ajoutent au montant affiché, à ta charge.';
 
-/// Paiement en cours : widget KKiaPay, puis attente de la confirmation du serveur.
+/// Avant de payer : montant, frais de paiement estimés et total à valider sur le téléphone.
+/// Le serveur rend le montant exact (`chargedAmount`) à l'ouverture du paiement.
+class PaymentTotal extends StatelessWidget {
+  const PaymentTotal({super.key, required this.amount, this.label = 'Montant'});
+  final int amount;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final fee = context.store.paymentFee(amount);
+    if (fee == 0) return const Padding(padding: EdgeInsets.symmetric(horizontal: 4), child: InfoRow(LucideIcons.info, kPaymentFees));
+    return AppCard(
+      child: Column(
+        spacing: 12,
+        children: [
+          Kv(label, formatNumber(amount), muted: false),
+          Kv('Frais de paiement estimés', '+ ${formatNumber(fee)}', muted: false),
+          const Hr(),
+          Kv('Total à valider sur ton téléphone', money(amount + fee), total: true),
+        ],
+      ),
+    );
+  }
+}
+
+/// Paiement en cours : demande envoyée au téléphone (ou widget KKiaPay en secours), puis attente
+/// de la confirmation du serveur.
 class PaiementEnCoursScreen extends StatefulWidget {
   const PaiementEnCoursScreen({super.key, required this.request});
   final PayRequest request;
@@ -151,7 +179,15 @@ class _PaiementEnCoursScreenState extends State<PaiementEnCoursScreen> {
     final id = _payment?.id;
     final status = id == null ? null : store.shipping.paymentStatus[id];
     final failure = id == null ? null : store.shipping.paymentFailure[id];
-    final operator = mobileMoney[_r.operator] ?? _r.operator;
+    final p = _payment;
+    // Montants du serveur dès qu'il a répondu ; avant, l'estimation montrée au formulaire.
+    final fee = p?.customerFee ?? store.paymentFee(_r.amount);
+    final total = p?.chargedAmount ?? _r.amount + fee;
+    final phone = p == null || p.phone.isEmpty ? _r.phone : localPhone(p.phone);
+    final operator = mobileMoney[p == null || p.operator.isEmpty ? _r.operator : p.operator.toLowerCase()] ?? _r.operator;
+    final number = '+229 ${formatPhone(phone)} ($operator)';
+    // Secours KKiaPay : le widget fait valider le débit ; ses frais s'ajoutent de son côté.
+    final kkiapay = p?.widget != null;
 
     final (IconData icon, String title, String sub) = switch (status) {
       _ when _error != null => (LucideIcons.circleAlert, 'Le paiement n’a pas pu démarrer', _error!.userMessage),
@@ -159,8 +195,10 @@ class _PaiementEnCoursScreenState extends State<PaiementEnCoursScreen> {
       PaymentStatus.failed => (LucideIcons.circleX, 'Paiement refusé', failure == null ? 'Le débit n’a pas été validé. Aucun montant n’a été prélevé.' : 'Motif : $failure. Aucun montant n’a été prélevé.'),
       PaymentStatus.expired => (LucideIcons.clock, 'Paiement expiré', 'Le délai de validation est passé. Tu peux réessayer.'),
       PaymentStatus.toReconcile => (LucideIcons.searchCheck, 'Vérification par ILT', 'Ton paiement doit être vérifié par l’équipe ILT. Tu es prévenu dès que c’est fait.'),
-      _ when _closed => (LucideIcons.circlePause, 'Paiement non terminé', 'Tu as fermé la fenêtre de paiement sans valider. Rouvre-la pour payer ${money(_r.amount)}, ou choisis un autre moyen de paiement.'),
-      _ => (LucideIcons.smartphone, 'Valide le paiement', 'Confirme le débit de ${money(_r.amount)} sur ton téléphone ($operator, +229 ${formatPhone(_r.phone)}). On attend la confirmation de KKiaPay.'),
+      _ when _closed => (LucideIcons.circlePause, 'Paiement non terminé', 'Tu as fermé la fenêtre de paiement sans valider. Rouvre-la pour payer ${money(total)}, ou choisis un autre moyen de paiement.'),
+      _ when kkiapay => (LucideIcons.smartphone, 'Valide le paiement', 'Confirme le débit de ${money(total)} sur ton téléphone, au $number. On attend la confirmation du paiement.'),
+      _ when p == null => (LucideIcons.smartphone, 'Valide le paiement', 'Envoi de la demande de paiement au $number…'),
+      _ => (LucideIcons.smartphone, 'Valide le paiement', 'Une demande de paiement de ${money(total)} a été envoyée au $number. Valide-la avec ton code secret.'),
     };
     final open = _error == null && (status == null || !status.isFinal) && status != PaymentStatus.toReconcile;
     final waiting = open && !_closed;
@@ -196,8 +234,11 @@ class _PaiementEnCoursScreenState extends State<PaiementEnCoursScreen> {
               spacing: 6,
               children: [
                 Tag(_r.label),
-                Padding(padding: const EdgeInsets.only(top: 6), child: Amount(formatNumber(_r.amount), size: 38, unitSize: 16)),
-                const Lab(kKkiapayFees, align: TextAlign.center),
+                Padding(padding: const EdgeInsets.only(top: 6), child: Amount(formatNumber(total), size: 38, unitSize: 16)),
+                if (fee > 0)
+                  Lab('${_r.label} ${money(total - fee)} + frais de paiement ${money(fee)}${p == null ? ' (estimés)' : ''}', align: TextAlign.center)
+                else if (kkiapay || p == null)
+                  const Lab(kPaymentFees, align: TextAlign.center),
               ],
             ),
           ),
@@ -215,7 +256,7 @@ class _PaiementEnCoursScreenState extends State<PaiementEnCoursScreen> {
           if (waiting)
             const Padding(
               padding: EdgeInsets.symmetric(horizontal: 4),
-              child: InfoRow(LucideIcons.lock, 'Tu valides le débit avec ton code PIN Mobile Money. i-fret ne voit jamais ton code.'),
+              child: InfoRow(LucideIcons.lock, 'Tu valides le débit avec ton code secret Mobile Money. i-fret ne voit jamais ton code.'),
             ),
         ],
       ),
@@ -226,6 +267,61 @@ class _PaiementEnCoursScreenState extends State<PaiementEnCoursScreen> {
 /// Ouvre le paiement : écran d'attente, qui rend vrai si un reste dû a été réglé.
 Future<bool> startPay(BuildContext context, PayRequest request) async => await Navigator.pushNamed<Object?>(context, R.cPaiementEnCours, arguments: request) == true;
 
+/// Formulaire du payeur d'un écran de paiement, prérempli avec le compte Mobile Money par défaut.
+mixin PayerHolder<T extends StatefulWidget> on State<T> {
+  PayerController? _payer;
+
+  PayerController get payer {
+    final store = context.store;
+    return _payer ??= PayerController.fromAccount(store.accountOf(Role.chargeur), store.enabledOperators);
+  }
+
+  /// Opérateur et numéro à débiter, à placer dans l'écran.
+  Widget payerForm() => PayerForm(controller: payer, operators: context.store.enabledOperators);
+
+  @override
+  void dispose() {
+    _payer?.dispose();
+    super.dispose();
+  }
+}
+
+/// Paiement d'un montant déjà connu (acompte à relancer) : opérateur et numéro, puis paiement.
+class PayerScreen extends StatefulWidget {
+  const PayerScreen({super.key, required this.request});
+  final PayRequest request;
+
+  @override
+  State<PayerScreen> createState() => _PayerScreenState();
+}
+
+class _PayerScreenState extends State<PayerScreen> with PayerHolder {
+  @override
+  Widget build(BuildContext context) {
+    final r = widget.request;
+    return Screen(
+      top: TopBar(r.purpose == PaymentPurpose.deposit ? 'Payer l’acompte' : 'Payer le solde'),
+      gap: 16,
+      foot: [
+        Cta(
+          'Payer ${money(r.amount)}',
+          onTap: () {
+            if (payer.validate()) startPay(context, r.withPayer(payer.operator, payer.phone));
+          },
+        ),
+      ],
+      children: [
+        PaymentTotal(amount: r.amount, label: r.label),
+        payerForm(),
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 4),
+          child: InfoRow(LucideIcons.lock, 'Tu valides le débit sur ton téléphone avec ton code secret Mobile Money. i-fret ne voit jamais ton code.'),
+        ),
+      ],
+    );
+  }
+}
+
 /// Blocage : un montant reste dû sur une course passée (409 OUTSTANDING_BALANCE). Il se règle
 /// course par course, comme un solde.
 class MontantDuScreen extends StatefulWidget {
@@ -235,8 +331,7 @@ class MontantDuScreen extends StatefulWidget {
   State<MontantDuScreen> createState() => _MontantDuScreenState();
 }
 
-class _MontantDuScreenState extends State<MontantDuScreen> {
-  String? _operator;
+class _MontantDuScreenState extends State<MontantDuScreen> with PayerHolder {
   String? _selected;
 
   /// Courses dues : celles du refus du serveur, complétées par la liste des courses.
@@ -254,8 +349,6 @@ class _MontantDuScreenState extends State<MontantDuScreen> {
   Widget build(BuildContext context) {
     final store = context.store;
     final owed = _owed(store);
-    final account = store.accountOf(Role.chargeur);
-    final operator = _operator ?? account.operator;
     final selected = owed.where((o) => o.$1 == _selected).firstOrNull ?? owed.firstOrNull;
     final total = owed.fold(0, (sum, o) => sum + o.$3);
 
@@ -275,9 +368,10 @@ class _MontantDuScreenState extends State<MontantDuScreen> {
         Cta(
           'Payer ${money(selected!.$3)}',
           onTap: () async {
+            if (!payer.validate()) return;
             final paid = await startPay(
               context,
-              PayRequest(missionId: selected.$1, purpose: PaymentPurpose.balance, amount: selected.$3, operator: operator, phone: account.phone, label: 'Montant dû', outstanding: true),
+              PayRequest(missionId: selected.$1, purpose: PaymentPurpose.balance, amount: selected.$3, operator: payer.operator, phone: payer.phone, label: 'Montant dû', outstanding: true),
             );
             if (paid && context.mounted) {
               try {
@@ -318,8 +412,8 @@ class _MontantDuScreenState extends State<MontantDuScreen> {
               ),
           ],
         ),
-        PaymentMethodPicker(value: operator, onChanged: (m) => setState(() => _operator = m), phone: account.phone),
-        const Padding(padding: EdgeInsets.symmetric(horizontal: 4), child: InfoRow(LucideIcons.info, kKkiapayFees)),
+        PaymentTotal(amount: selected.$3, label: 'Montant dû'),
+        payerForm(),
       ],
     );
   }
@@ -334,7 +428,7 @@ class SoldeCodeScreen extends StatefulWidget {
   State<SoldeCodeScreen> createState() => _SoldeCodeScreenState();
 }
 
-class _SoldeCodeScreenState extends State<SoldeCodeScreen> {
+class _SoldeCodeScreenState extends State<SoldeCodeScreen> with PayerHolder {
   String _code = '';
   bool _tried = false;
   String? _loadError;
@@ -368,7 +462,6 @@ class _SoldeCodeScreenState extends State<SoldeCodeScreen> {
         children: [_loadError == null ? const SkeletonList(rows: 3) : EmptyCard(LucideIcons.circleAlert, 'Course introuvable', _loadError!)],
       );
     }
-    final account = store.accountOf(Role.chargeur);
     final error = _code.trim().length < 4 ? 'Saisis le code affiché sur le téléphone du transporteur.' : null;
     return Screen(
       top: const TopBar('Code du transporteur'),
@@ -378,10 +471,10 @@ class _SoldeCodeScreenState extends State<SoldeCodeScreen> {
           'Payer ${money(course.balance)}',
           onTap: () {
             setState(() => _tried = true);
-            if (error != null) return;
+            if (!payer.validate() || error != null) return;
             startPay(
               context,
-              PayRequest(missionId: course.id ?? course.ref, purpose: PaymentPurpose.balance, amount: course.balance, operator: account.operator, phone: account.phone, label: 'Solde', shortCode: _code.trim().toUpperCase()),
+              PayRequest(missionId: course.id ?? course.ref, purpose: PaymentPurpose.balance, amount: course.balance, operator: payer.operator, phone: payer.phone, label: 'Solde', shortCode: _code.trim().toUpperCase()),
             );
           },
         ),
@@ -396,19 +489,8 @@ class _SoldeCodeScreenState extends State<SoldeCodeScreen> {
           inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9]')), LengthLimitingTextInputFormatter(12)],
           onChanged: (v) => setState(() => _code = v),
         ),
-        AppCard(
-          tone: CardTone.soft,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          child: Li(
-            icon: LucideIcons.smartphone,
-            iconBg: context.c.primary,
-            title: mobileMoney[account.operator] ?? account.operator,
-            subtitle: '+229 ${formatPhone(account.phone)}',
-            padding: EdgeInsets.zero,
-            trailing: TextLink('Changer', onTap: () => context.go(R.comptes, args: Role.chargeur)),
-          ),
-        ),
-        const Padding(padding: EdgeInsets.symmetric(horizontal: 4), child: InfoRow(LucideIcons.info, kKkiapayFees)),
+        PaymentTotal(amount: course.balance, label: 'Solde'),
+        payerForm(),
       ],
     );
   }

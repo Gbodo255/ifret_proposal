@@ -252,18 +252,23 @@ class LiveSuiviScreen extends StatelessWidget {
 }
 
 /// Solde à l'arrivée : à distance, ou avec le code court du transporteur.
-class LiveSoldeScreen extends StatelessWidget {
+class LiveSoldeScreen extends StatefulWidget {
   const LiveSoldeScreen({super.key, this.courseRef});
   final String? courseRef;
 
   @override
+  State<LiveSoldeScreen> createState() => _LiveSoldeScreenState();
+}
+
+class _LiveSoldeScreenState extends State<LiveSoldeScreen> with PayerHolder {
+  @override
   Widget build(BuildContext context) {
+    final courseRef = widget.courseRef;
     final store = context.store;
     final course = store.course(courseRef);
     final detail = store.detailOf(course);
     final s = course.serverStatus ?? MissionStatus.unknown;
     final pending = store.pendingAdjustments(course);
-    final account = store.accountOf(Role.chargeur);
     final carrier = course.carrier.isEmpty ? 'Le transporteur' : course.carrier.split(' ').first;
     // Payer exige la course exacte (chargée par MissionFollower), pas celle du repli de course().
     final due = store.courseExact(courseRef) != null && s == MissionStatus.atDestination && pending.isEmpty;
@@ -279,10 +284,13 @@ class LiveSoldeScreen extends StatelessWidget {
           else if (due) ...[
             Cta(
               'Payer ${money(course.balance)}',
-              onTap: () => startPay(
-                context,
-                PayRequest(missionId: course.id!, purpose: PaymentPurpose.balance, amount: course.balance, operator: account.operator, phone: account.phone, label: 'Solde'),
-              ),
+              onTap: () {
+                if (!payer.validate()) return;
+                startPay(
+                  context,
+                  PayRequest(missionId: course.id!, purpose: PaymentPurpose.balance, amount: course.balance, operator: payer.operator, phone: payer.phone, label: 'Solde'),
+                );
+              },
             ),
             LinkBtn('Payer avec le code du transporteur', icon: LucideIcons.keyRound, onTap: () => context.go(R.cSoldeCode, args: course.id)),
           ] else
@@ -320,19 +328,10 @@ class LiveSoldeScreen extends StatelessWidget {
               ],
             ),
           ),
-          AppCard(
-            tone: CardTone.soft,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            child: Li(
-              icon: LucideIcons.smartphone,
-              iconBg: context.c.primary,
-              title: mobileMoney[account.operator] ?? account.operator,
-              subtitle: '+229 ${formatPhone(account.phone)}',
-              padding: EdgeInsets.zero,
-              trailing: TextLink('Changer', onTap: () => context.go(R.comptes, args: Role.chargeur)),
-            ),
-          ),
-          const Padding(padding: EdgeInsets.symmetric(horizontal: 4), child: InfoRow(LucideIcons.info, kKkiapayFees)),
+          if (due) ...[
+            PaymentTotal(amount: course.balance, label: 'Solde'),
+            payerForm(),
+          ],
         ],
       ),
     );
@@ -544,7 +543,7 @@ class LiveRecuScreen extends StatelessWidget {
               ],
             ),
           ),
-          const Padding(padding: EdgeInsets.symmetric(horizontal: 4), child: Lab('Montants hors frais KKiaPay, payés en sus par le chargeur.')),
+          const Padding(padding: EdgeInsets.symmetric(horizontal: 4), child: Lab('Montants hors frais de paiement, payés en sus par le chargeur.')),
         ],
       ),
     );
@@ -633,7 +632,7 @@ class _LiveAnnulationScreenState extends State<LiveAnnulationScreen> {
                   Kv('Frais d’annulation', formatNumber(p.retainedAmount)),
                   const Hr(),
                   Kv('Remboursement', money(p.refundAmount), total: true),
-                  const Lab('Remboursé sur ton compte Mobile Money. Les frais KKiaPay payés ne sont pas remboursés.'),
+                  const Lab('Remboursé sur ton compte Mobile Money. Les frais de paiement ne sont pas remboursés.'),
                 ],
               ),
             ),

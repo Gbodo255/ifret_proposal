@@ -132,6 +132,8 @@ class Backend {
 
   // ───────────── Catalogue ─────────────
 
+  Future<AppConfigDto> appConfig() async => AppConfigDto.fromJson(await client.get('config') as Json);
+
   Future<List<VehicleCategoryDto>> vehicleCategories() async =>
       [for (final c in await client.get('catalog/vehicle-categories') as List) VehicleCategoryDto.fromJson(c as Json)];
 

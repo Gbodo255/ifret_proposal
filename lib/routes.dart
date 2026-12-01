@@ -52,8 +52,11 @@ abstract final class R {
   static const cCourse = '/chargeur/course';
   /// Blocage : un montant reste dû sur une course passée (409 OUTSTANDING_BALANCE).
   static const cMontantDu = '/chargeur/montant-du';
-  /// Paiement en cours : widget KKiaPay puis attente de la confirmation du serveur.
+  /// Paiement en cours : demande envoyée au téléphone (ou widget KKiaPay en secours), puis attente
+  /// de la confirmation du serveur.
   static const cPaiementEnCours = '/chargeur/paiement-en-cours';
+  /// Choix de l'opérateur et du numéro à débiter pour un paiement connu (argument : PayRequest).
+  static const cPayer = '/chargeur/payer';
   /// Saisie du code court (ou scan du QR) du transporteur pour payer le solde sur place.
   static const cSoldeCode = '/chargeur/solde-code';
   /// Ajustement déclaré par le transporteur : accepter ou refuser.
