@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../api/backend.dart' show ApiException;
+import '../api/backend.dart' show ApiException, shipperRatingReasons;
 import '../data/store.dart';
 import '../routes.dart';
 import '../services/device.dart';
@@ -65,7 +65,7 @@ class ProfilTab extends StatelessWidget {
             ],
           ),
         ),
-        StatRow(c ? [('${store.courses.length}', 'courses'), ('$delivered', 'livrées'), ('4,9', 'note reçue')] : const [('42', 'courses'), ('4,8', 'note'), ('98 %', 'à l’heure')]),
+        StatRow(c ? [('${store.courseCount}', 'courses'), ('$delivered', 'livrées'), (store.live ? '—' : '4,9', 'note reçue')] : const [('42', 'courses'), ('4,8', 'note'), ('98 %', 'à l’heure')]),
         Grp(
           c
               ? [
@@ -739,12 +739,24 @@ class _NotationScreenState extends State<NotationScreen> {
   late final _tags = _c ? const ['Ponctuel', 'Soigneux', 'Aimable', 'Bonne communication'] : const ['Marchandise prête', 'Paiement rapide', 'Bon accueil', 'Infos exactes'];
   late final _picked = {..._tags.take(2)};
   int _note = 5;
+  String _comment = '';
 
   /// La note envoyée, retour à l'accueil : onglet Courses ou Gains.
-  void _done({required bool rated}) {
+  Future<void> _done({required bool rated}) async {
     final store = context.store;
     if (rated) {
-      store.update(() => _c ? store.course(widget.courseRef).rating = _note : store.shipperRating = _note);
+      if (_c) {
+        // Chargeur : la note part au serveur avec ses raisons (codes de shipperRatingReasons).
+        await store.rateCourse(
+          store.course(widget.courseRef),
+          _note,
+          reasons: [for (final t in _picked) shipperRatingReasons[_tags.indexOf(t)]],
+          comment: _comment,
+        );
+      } else {
+        store.update(() => store.shipperRating = _note);
+      }
+      if (!mounted) return;
       toast(context, 'Merci pour ta note');
     }
     context.home(widget.role, tab: _c ? 1 : 2);
@@ -760,7 +772,7 @@ class _NotationScreenState extends State<NotationScreen> {
       padding: const EdgeInsets.fromLTRB(16, 36, 16, 16),
       foot: [
         AsyncCta('Envoyer ma note', action: () => _done(rated: true)),
-        _c ? LinkBtn('Voir le reçu', onTap: () => context.go(R.cRecu, args: course.ref)) : LinkBtn('Passer', onTap: () => _done(rated: false)),
+        _c ? LinkBtn('Voir le reçu', onTap: () => context.go(R.cRecu, args: course.id ?? course.ref)) : LinkBtn('Passer', onTap: () => _done(rated: false)),
       ],
       children: [
         Column(
@@ -783,7 +795,9 @@ class _NotationScreenState extends State<NotationScreen> {
               child: Semantics(header: true, child: Text(_c ? 'Bien arrivé chez ${course.recipient.split(' ').first}' : 'Livraison validée', textAlign: TextAlign.center, style: Ts.h1)),
             ),
             Sub(
-              _c ? 'Livré à 16:52 · code validé\n${course.route} · ${money(course.total)} réglés' : 'Code correct · 16:52\nCotonou → Parakou · 415 km',
+              _c
+                  ? '${store.live ? 'Livré' : 'Livré à 16:52'} · code validé\n${course.route} · ${money(course.total)} réglés'
+                  : 'Code correct · 16:52\nCotonou → Parakou · 415 km',
               align: TextAlign.center,
             ),
           ],
@@ -828,7 +842,7 @@ class _NotationScreenState extends State<NotationScreen> {
           ),
         ),
         PillWrap(options: _tags, isOn: _picked.contains, onPick: (t) => setState(() => _picked.contains(t) ? _picked.remove(t) : _picked.add(t))),
-        if (_c) const IfTextField(label: 'Un mot de plus ? (facultatif)', placeholder: 'Ce qui s’est bien ou mal passé…'),
+        if (_c) IfTextField(label: 'Un mot de plus ? (facultatif)', placeholder: 'Ce qui s’est bien ou mal passé…', onChanged: (v) => _comment = v),
       ],
     );
   }

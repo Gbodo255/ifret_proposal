@@ -10,8 +10,10 @@ import 'data/store.dart';
 import 'routes.dart';
 import 'screens/auth.dart';
 import 'screens/chargeur/course.dart';
+import 'screens/chargeur/course_live.dart';
 import 'screens/chargeur/demande.dart';
 import 'screens/chargeur/home.dart';
+import 'screens/chargeur/paiement.dart';
 import 'screens/chat.dart';
 import 'screens/location_gate.dart';
 import 'screens/onboarding.dart';
@@ -125,6 +127,16 @@ class _IfretAppState extends State<IfretApp> {
             R.cParametres: (_) => const ParametresScreen(Role.chargeur),
             R.cNotifications: (_) => const NotificationsScreen(Role.chargeur),
             R.cAide: (_) => const AideScreen(Role.chargeur),
+            R.cCourse: (context) => CourseEntryScreen(missionId: context.arg<String>()),
+            R.cMontantDu: (_) => const MontantDuScreen(),
+            R.cPaiementEnCours: (context) {
+              final request = context.arg<PayRequest>();
+              // Lien direct sans paiement : rien à suivre, retour à l'accueil.
+              return request == null ? const ChargeurShell() : PaiementEnCoursScreen(request: request);
+            },
+            R.cSoldeCode: (context) => SoldeCodeScreen(courseRef: context.arg<String>()),
+            R.cAjustement: (context) => AjustementScreen(courseRef: context.arg<String>()),
+            R.cReclamation: (context) => ReclamationScreen(courseRef: context.arg<String>()),
 
             R.tVehicule: (context) => TVehiculeScreen(editing: context.arg<bool>() ?? false),
             R.tDossier: (context) => TDossierScreen(editing: context.arg<bool>() ?? false),
