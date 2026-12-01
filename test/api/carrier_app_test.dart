@@ -83,8 +83,8 @@ void main() {
     expect(store.online, isTrue);
     expect(find.text('Aucune mission pour l’instant'), findsOneWidget);
 
-    // Positions : une toutes les 3 s, par le temps réel.
-    await _wait(tester, 6400);
+    // Positions : une toutes les 4 s, par le temps réel.
+    await _wait(tester, 8400);
     expect(rt.sentLocations.length, greaterThanOrEqualTo(2));
     expect(rt.sentLocations.last.lat, Mock.cotonou.lat);
 
@@ -102,7 +102,24 @@ void main() {
     expect(find.text('Un autre transporteur a pris cette mission.'), findsOneWidget);
     await _tapText(tester, 'Retour à l’accueil');
     expect(find.text('Nouvelle mission'), findsNothing);
+
+    // Le retour à l'accueil remplace la coque : l'ancienne, fermée, ne coupe pas le suivi.
+    expect(store.driving.tracking, isTrue);
+    final sent = rt.sentLocations.length;
+    await _wait(tester, 8400);
+    expect(rt.sentLocations.length, greaterThan(sent));
+
+    // App en arrière-plan : plus d'envoi ; au retour, le suivi reprend.
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    expect(store.driving.tracking, isFalse);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    expect(store.driving.tracking, isTrue);
     await tester.pumpWidget(const SizedBox());
+    expect(store.driving.tracking, isFalse, reason: 'dernière coque fermée');
   });
 
   testWidgets('mission acceptée jusqu’à la livraison : trop loin, photos, QR du solde, code faux puis bon, note', (tester) async {

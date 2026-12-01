@@ -101,6 +101,15 @@ class ShipperState {
   }
 }
 
+/// Paiement à suivre plutôt qu'un échec : `details.paymentId` d'un 409 PAYMENT_IN_PROGRESS (débit
+/// en attente sur le téléphone) ou PAYMENT_ALREADY_CONFIRMED (déjà payé). Nul sinon.
+String? existingPaymentOf(ApiException e) {
+  if (e.status != 409 || (e.code != 'PAYMENT_IN_PROGRESS' && e.code != 'PAYMENT_ALREADY_CONFIRMED')) return null;
+  final d = e.details;
+  final id = d is Map ? d['paymentId'] : null;
+  return id is String && id.isNotEmpty ? id : null;
+}
+
 // ───────────── Lecture des courses du serveur ─────────────
 
 String _dayLabel(DateTime d) {
@@ -222,10 +231,16 @@ extension StoreShipper on AppStore {
 
   /// Recharge les données du chargeur (appelé par `refresh`) : les courses en cours, puis la
   /// première page de toutes les courses.
+  /// Une erreur du serveur ou du réseau garde la liste connue, sans empêcher la connexion.
   Future<void> _refreshShipper() async {
     if (!live) return;
-    final ongoing = await _shipperApi.missions(statuses: _ongoingStatuses, perPage: 50);
-    final first = await _shipperApi.missions();
+    final ApiPage<MissionSummaryDto> ongoing, first;
+    try {
+      ongoing = await _shipperApi.missions(statuses: _ongoingStatuses, perPage: 50);
+      first = await _shipperApi.missions();
+    } on ApiException {
+      return;
+    }
     update(() {
       final previous = {for (final c in courses) c.id: c};
       final seen = <String>{};
@@ -289,10 +304,30 @@ extension StoreShipper on AppStore {
   /// Commande la demande chiffrée : envoie les photos, crée la course (PENDING_DEPOSIT, ou SEARCHING
   /// sans acompte). Devis expiré : la demande est rechiffrée et l'erreur remonte pour prévenir.
   /// Reste dû : [ShipperState.owed] est rempli et l'erreur OUTSTANDING_BALANCE remonte.
+  ///
+  /// La course créée est gardée dans le brouillon ([Draft.missionId]) : tant qu'elle attend son
+  /// acompte, un nouvel essai de paiement la reprend au lieu d'en créer une seconde (un devis
+  /// expiré entre-temps donnerait un nouveau devis, donc une nouvelle course).
   Future<Course> orderDraft() async {
     final d = draft;
+    final ordered = d.missionId;
+    if (ordered != null) {
+      try {
+        final c = await loadCourse(ordered);
+        if (c.serverStatus == MissionStatus.pendingDeposit) return c;
+        // Annulée ou expirée sans acompte : on recommande.
+        if (c.serverStatus?.isFinal ?? false) {
+          d.missionId = null;
+        } else {
+          return c;
+        }
+      } on ApiException catch (e) {
+        if (e.status != 404) rethrow;
+        d.missionId = null;
+      }
+    }
     if (d.quote == null || d.quote!.expiresAt.isBefore(DateTime.now())) {
-      await priceDraft();
+      await _priceDraft();
       if (d.quote != null) throw const ApiException(422, 'QUOTE_EXPIRED', 'Quote refreshed before ordering.');
     }
     final keys = <String>[];
@@ -313,7 +348,7 @@ extension StoreShipper on AppStore {
         scheduledAt: d.scheduled,
       );
     } on ApiException catch (e) {
-      if (e.code == 'QUOTE_EXPIRED') await priceDraft();
+      if (e.code == 'QUOTE_EXPIRED') await _priceDraft();
       if (e.code == 'OUTSTANDING_BALANCE') {
         final (total, missions) = OwedMission.fromDetails(e.details);
         update(() {
@@ -326,6 +361,7 @@ extension StoreShipper on AppStore {
     }
     late Course created;
     update(() {
+      d.missionId = m.id;
       shipping.details[m.id] = m;
       created = courseFromMission(m, goods: goodsCategories);
       _upsertCourse(created);
@@ -340,16 +376,25 @@ extension StoreShipper on AppStore {
   // ───────────── Paiements ─────────────
 
   /// Ouvre le paiement chez le serveur. Rejouer la même [idempotencyKey] rend le même paiement.
+  /// Un paiement déjà en cours sur le téléphone (409 PAYMENT_IN_PROGRESS) ou déjà confirmé
+  /// (409 PAYMENT_ALREADY_CONFIRMED) est relu et rendu : c'est lui qu'on suit.
   Future<PaymentDto> startPayment(PayRequest r, String idempotencyKey) async {
-    final p = await _shipperApi.createPayment(
-      r.missionId,
-      purpose: r.purpose,
-      operator: r.operator.toUpperCase(),
-      phone: intlPhone(r.phone),
-      shortCode: r.shortCode,
-      qrToken: r.qrToken,
-      idempotencyKey: idempotencyKey,
-    );
+    final PaymentDto p;
+    try {
+      p = await _shipperApi.createPayment(
+        r.missionId,
+        purpose: r.purpose,
+        operator: r.operator.toUpperCase(),
+        phone: intlPhone(r.phone),
+        shortCode: r.shortCode,
+        qrToken: r.qrToken,
+        idempotencyKey: idempotencyKey,
+      );
+    } on ApiException catch (e) {
+      final existing = existingPaymentOf(e);
+      if (existing == null) rethrow;
+      return refreshPayment(existing);
+    }
     _applyPayment(p);
     final c = _courseById(r.missionId);
     if (c != null) update(() => c.operator = r.operator);

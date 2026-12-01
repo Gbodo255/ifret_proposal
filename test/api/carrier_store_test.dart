@@ -64,6 +64,31 @@ void main() {
     expect(store.driving.inProgress, isTrue);
   });
 
+  test('mission programmée acceptée : elle va dans « à venir », pas en cours ; le transporteur reste en ligne', () async {
+    final (store, carrier, rt, _) = await _signedIn();
+    await store.setOnline(true);
+    carrier
+      ..scheduledAt = '2026-12-03T07:00:00.000Z'
+      ..offers = [fakeOffer()];
+    await store.loadOffers();
+    final mission = await store.acceptOffer(store.driving.offers.single);
+    expect(mission.status, MissionStatus.accepted);
+    expect(store.driving.current, isNull);
+    expect(store.driving.inProgress, isFalse);
+    expect(store.driving.availability, Availability.online);
+    expect(store.driving.upcoming.single.id, 'mi1');
+
+    // Le serveur confirme par mission:status : rien ne passe en cours, la liste est relue.
+    rt.emit(RealtimeEvent.missionStatus, {'missionId': 'mi1', 'reference': 'MI', 'from': 'SEARCHING', 'to': 'ACCEPTED', 'actorType': 'DRIVER'});
+    await _settle();
+    expect(store.driving.current, isNull);
+    expect(store.driving.upcoming.single.status, MissionStatus.accepted);
+
+    // Le jour venu, le transporteur l'ouvre et part : elle devient la mission en cours.
+    await store.openMission('mi1');
+    expect(store.driving.current!.status, MissionStatus.accepted);
+  });
+
   test('étapes jusqu’à la livraison : trop loin, photos, ajustement, QR, code faux puis bon', () async {
     final (store, carrier, rt, server) = await _signedIn();
     carrier.offers = [fakeOffer()];
@@ -126,6 +151,29 @@ void main() {
     expect(store.driving.pendingPoints, isEmpty);
     store.stopTracking();
     expect(store.driving.tracking, isFalse);
+  });
+
+  test('suivi demandé par deux coques successives : il ne s’arrête qu’à la dernière', () async {
+    final (store, _, _, _) = await _signedIn();
+    Future<LocationPoint?> source() async => LocationPoint(6.35, 2.43, DateTime.now());
+    store.startTracking(source); // première coque
+    store.startTracking(source); // nouvelle coque (retour à l'accueil)
+    store.stopTracking(); // l'ancienne est fermée
+    expect(store.driving.tracking, isTrue);
+    store.pauseTracking(true);
+    expect(store.driving.tracking, isFalse);
+    store.pauseTracking(false);
+    expect(store.driving.tracking, isTrue);
+    store.stopTracking();
+    expect(store.driving.tracking, isFalse);
+    store.stopTracking(); // en trop : sans effet
+    store.startTracking(source);
+    expect(store.driving.tracking, isTrue);
+    store.stopTracking();
+  });
+
+  test('positions envoyées au plus toutes les 4 s (le serveur en refuse une sous 3 s)', () {
+    expect(kLocationInterval, greaterThanOrEqualTo(const Duration(seconds: 4)));
   });
 
   test('gains, relevé, retrait (clé d’idempotence) puis annulation', () async {

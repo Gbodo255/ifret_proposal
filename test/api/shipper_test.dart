@@ -12,6 +12,7 @@ import 'package:ifret/app.dart';
 import 'package:ifret/data/store.dart';
 import 'package:ifret/routes.dart';
 import 'package:ifret/screens/chargeur/paiement.dart' show kKkiapayFees;
+import 'package:ifret/services/kkiapay.dart' show kkiapayTestTransaction;
 import 'package:ifret/services/polyline.dart';
 import 'package:ifret/widgets/ui.dart' show Dig;
 
@@ -229,6 +230,103 @@ void main() {
     await _wait(tester, 400);
     expect(store.course('mi1').truck?.lat, 6.5);
     expect(find.text('13 km restants'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('acompte : widget fermé sans payer puis rouvert ; changer de moyen ne recrée pas la course', (tester) async {
+    addTearDown(() => kkiapayTestTransaction = 'tx-test');
+    var quotes = 0;
+    var payments = 0;
+    final server = _server(() => _mission(), listed: false)
+      ..on('POST', 'quotes', (r, m) => {
+            'id': 'q${++quotes}',
+            'vehicleCategory': {'code': 'TRUCK_10T'},
+            'distanceM': 415000,
+            'durationS': 21600,
+            'price': 100000,
+            'priceMin': 90000,
+            'priceMax': 110000,
+            'discountAmount': 0,
+            'totalAmount': 100000,
+            'depositAmount': 50000,
+            'balanceAmount': 50000,
+            // Le premier devis expire vite : le second essai de paiement arrive après.
+            'expiresAt': DateTime.now().add(quotes == 1 ? const Duration(seconds: 2) : const Duration(minutes: 30)).toUtc().toIso8601String(),
+          })
+      ..on('POST', 'missions', (r, m) => _mission())
+      ..on('POST', 'missions/mi1/payments', (r, m) => _payment(id: 'p${++payments}'))
+      ..on('POST', r'payments/p\d/check', (r, m) => _payment(id: 'p$payments'))
+      ..on('GET', r'payments/p\d', (r, m) => _payment(id: 'p$payments'));
+    final (store, _, navigator) = await _open(tester, server);
+    store.update(() => store.draft
+      ..pickup = Mock.port
+      ..dropoff = Mock.arzeke);
+    await _run(tester, store.priceDraft());
+    navigator.pushNamed(R.cPaiement);
+    await _wait(tester);
+
+    // Le chargeur ferme le widget sans payer : l'écran ne reste pas en attente.
+    kkiapayTestTransaction = null;
+    await _tap(tester, 'Payer ${money(50000)}');
+    expect(find.text('Paiement non terminé'), findsOneWidget);
+    expect(find.text('Valide le paiement'), findsNothing);
+    expect(find.text('Rouvrir le paiement'), findsOneWidget);
+
+    // Rouvrir : même paiement (son widget est relu), sans nouvelle tentative.
+    kkiapayTestTransaction = 'tx-test';
+    await _tap(tester, 'Rouvrir le paiement');
+    expect(server.calls.where((c) => c == 'POST missions/mi1/payments'), hasLength(1));
+    expect(server.calls, contains('GET payments/p1'));
+    expect(_body(server, 'POST', 'payments/p1/check'), {'transactionId': 'tx-test'});
+    expect(find.text('Valide le paiement'), findsOneWidget);
+
+    // Changer de moyen après expiration du devis : la course déjà créée est reprise.
+    navigator.pop();
+    await _wait(tester);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 2100)));
+    expect(store.draft.quote!.expiresAt.isBefore(DateTime.now()), isTrue);
+    await _tap(tester, 'Payer ${money(50000)}');
+    expect(server.calls.where((c) => c == 'POST missions'), hasLength(1), reason: 'pas de seconde course');
+    expect(server.calls.where((c) => c == 'POST missions/mi1/payments'), hasLength(2));
+    final keys = {for (final r in server.requests.where((r) => r.url.path.endsWith('missions/mi1/payments'))) r.headers['idempotency-key']};
+    expect(keys, hasLength(2), reason: 'nouvelle tentative : le serveur remplace le paiement resté ouvert');
+    expect(find.text('Valide le paiement'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('paiement déjà en cours ou déjà confirmé (409) : l’écran suit ce paiement, pas un échec', (tester) async {
+    var conflict = const FakeError(409, 'PAYMENT_IN_PROGRESS', details: {'paymentId': 'p7'});
+    var p7 = 'PROCESSING';
+    final server = _server(() => _mission(status: 'AT_DESTINATION', balanceAmount: 50000))
+      ..on('POST', 'missions/mi1/payments', (r, m) => conflict)
+      ..on('GET', 'payments/p7', (r, m) => _payment(id: 'p7', purpose: 'BALANCE', status: p7, widget: false))
+      ..on('GET', 'payments/p8', (r, m) => _payment(id: 'p8', purpose: 'BALANCE', status: 'SUCCEEDED', widget: false));
+    final (_, rt, navigator) = await _open(tester, server, route: R.cSolde, args: 'mi1');
+    await _tap(tester, 'Payer ${money(50000)}');
+    expect(find.text('Le paiement n’a pas pu démarrer'), findsNothing);
+    expect(find.text('Valide le paiement'), findsOneWidget);
+    expect(server.calls, contains('GET payments/p7'));
+    p7 = 'SUCCEEDED';
+    rt.emit(RealtimeEvent.paymentStatus, {'paymentId': 'p7', 'missionId': 'mi1', 'reference': 'PAY-1', 'purpose': 'BALANCE', 'status': 'SUCCEEDED', 'amount': 50000});
+    await _wait(tester);
+    expect(find.text('Paiement confirmé'), findsOneWidget);
+
+    navigator.pop();
+    await _wait(tester);
+    conflict = const FakeError(409, 'PAYMENT_ALREADY_CONFIRMED', details: {'paymentId': 'p8'});
+    await _tap(tester, 'Payer ${money(50000)}');
+    expect(find.text('Paiement confirmé'), findsOneWidget);
+    expect(find.text('Le paiement n’a pas pu démarrer'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('code du transporteur pour une course inconnue : aucune autre course n’est payée', (tester) async {
+    final server = _server(() => _mission(status: 'AT_DESTINATION', balanceAmount: 50000));
+    await _open(tester, server, route: R.cSoldeCode, args: 'mi404');
+    await _wait(tester);
+    expect(server.calls, contains('GET missions/mi404'));
+    expect(find.text('Course introuvable'), findsOneWidget);
+    expect(find.textContaining('Payer'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 

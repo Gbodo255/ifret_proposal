@@ -40,6 +40,9 @@ String _hhmm([DateTime? d]) {
 class AppStore extends ChangeNotifier {
   AppStore({this.api, this._phoneAuth, this.realtime}) {
     api?.client.onSessionExpired = () {
+      // Session perdue : le jeton push ne peut plus être retiré chez le serveur (DELETE refusé).
+      // Supprimé chez Firebase, il devient invalide et le serveur l'oublie au prochain envoi refusé.
+      unawaited(comms.push?.deleteToken());
       _clearAccount();
       onSignedOut?.call();
     };
@@ -113,10 +116,14 @@ class AppStore extends ChangeNotifier {
 
   /// Course en cours la plus récente, s'il y en a une.
   Course? get activeCourse => courses.where((c) => c.status.active).firstOrNull;
+
   /// Course [ref] (référence ou identifiant serveur), sinon la course en cours, sinon la plus récente.
   /// Sans aucune course (compte neuf en mode serveur) : une course vide, pour ne pas planter.
-  Course course(String? ref) =>
-      courses.where((c) => c.ref == ref || (c.id != null && c.id == ref)).firstOrNull ?? activeCourse ?? courses.firstOrNull ?? Course.empty();
+  Course course(String? ref) => courseExact(ref) ?? activeCourse ?? courses.firstOrNull ?? Course.empty();
+
+  /// La course de référence ou d'identifiant [ref], sans repli : nulle si elle n'est pas chargée.
+  /// Pour payer ou suivre, jamais une autre course que celle demandée.
+  Course? courseExact(String? ref) => ref == null ? null : courses.where((c) => c.ref == ref || (c.id != null && c.id == ref)).firstOrNull;
 
   /// Nouvelle demande : part de l'adresse de chargement par défaut, livraison à choisir.
   void newDraft() => update(() => draft = Draft(pickup: addresses.where((a) => a.kind == AddressKind.pickup && a.isDefault).firstOrNull?.place ?? here));

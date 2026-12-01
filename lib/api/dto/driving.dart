@@ -162,6 +162,7 @@ class DriverMissionSummaryDto {
     required this.vehicleCategory,
     required this.driverPayoutAmount,
     required this.adjustmentsAmount,
+    this.adjustmentsPayoutAmount,
     this.acceptedAt,
     this.deliveredAt,
   });
@@ -173,7 +174,12 @@ class DriverMissionSummaryDto {
   final String dropoffAddress;
   final CategoryRef vehicleCategory;
   final int driverPayoutAmount;
+
+  /// Ajustements au prix payé par le chargeur (brut, avant commission).
   final int adjustmentsAmount;
+
+  /// Part des ajustements qui revient au transporteur (nette), si le serveur la donne.
+  final int? adjustmentsPayoutAmount;
   final DateTime? acceptedAt;
   final DateTime? deliveredAt;
 
@@ -187,6 +193,7 @@ class DriverMissionSummaryDto {
         vehicleCategory: CategoryRef.fromJson(asJson(j['vehicleCategory'])),
         driverPayoutAmount: asInt(j['driverPayoutAmount']),
         adjustmentsAmount: asInt(j['adjustmentsAmount']),
+        adjustmentsPayoutAmount: asIntOrNull(j['adjustmentsPayoutAmount']),
         acceptedAt: asDate(j['acceptedAt']),
         deliveredAt: asDate(j['deliveredAt']),
       );

@@ -66,12 +66,12 @@ class _TransporteurShellState extends State<TransporteurShell> with WidgetsBindi
     final store = _store;
     if (store == null) return;
     if (state == AppLifecycleState.resumed) {
-      store.startTracking(devicePosition);
+      store.pauseTracking(false);
       // Des offres ont pu arriver ou disparaître pendant l'absence.
       store.loadOffers().catchError((Object _) {});
       store.loadAvailability().catchError((Object _) {});
     } else if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
-      store.stopTracking();
+      store.pauseTracking(true);
       stopPositionFeed();
     }
   }
@@ -79,8 +79,12 @@ class _TransporteurShellState extends State<TransporteurShell> with WidgetsBindi
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _store?.stopTracking();
-    if (_store != null) stopPositionFeed();
+    final store = _store;
+    if (store != null) {
+      // Une autre coque (retour à l'accueil) a pu reprendre le suivi : on ne coupe le GPS qu'au dernier.
+      store.stopTracking();
+      if (!store.driving.tracking) stopPositionFeed();
+    }
     super.dispose();
   }
 

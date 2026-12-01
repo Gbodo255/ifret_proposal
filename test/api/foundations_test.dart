@@ -170,6 +170,14 @@ void main() {
       expect(detail.earnings, 95000);
       expect(Mission.fromDetail(detail).step, MissionStep.loading);
 
+      // Liste des missions : le brut des ajustements (commission comprise) n'est pas un gain.
+      Map<String, Object?> summary([Map<String, Object?> extra = const {}]) => {
+            'id': 'mi1', 'reference': 'MI-1', 'status': 'DELIVERED', 'scheduledAt': null, 'pickupAddress': 'Port', 'dropoffAddress': 'Parakou',
+            'vehicleCategory': {'id': 'v', 'code': 'TRUCK_10T', 'nameKey': 'k'}, 'driverPayoutAmount': 88000, 'adjustmentsAmount': 8000, ...extra,
+          };
+      expect(Mission.fromSummary(DriverMissionSummaryDto.fromJson(summary())).earnings, 88000);
+      expect(Mission.fromSummary(DriverMissionSummaryDto.fromJson(summary({'adjustmentsPayoutAmount': 7040}))).earnings, 95040);
+
       final a = AvailabilityDto.fromJson({'availability': 'OFFLINE', 'eligibility': {'eligible': false, 'reasons': ['NO_VEHICLE']}, 'lastLocationAt': null});
       expect((a.availability, a.eligible), (Availability.offline, false));
       expect(a.reasons, ['NO_VEHICLE']);

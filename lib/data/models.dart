@@ -117,6 +117,9 @@ class Draft {
 
   /// Prix calculé par le serveur pour cette demande. Nul en démonstration, ou à recalculer.
   QuoteDto? quote;
+
+  /// Course déjà créée pour cette demande (en attente de l'acompte) : un nouvel essai la reprend.
+  String? missionId;
   String promoCode = '';
 
   Place get to => dropoff ?? Mock.arzeke;
@@ -356,7 +359,9 @@ class Mission {
         from: Place(m.pickupAddress, '', 0, 0),
         to: Place(m.dropoffAddress, '', 0, 0),
         status: m.status,
-        earnings: m.driverPayoutAmount + m.adjustmentsAmount,
+        // Le brut des ajustements (adjustmentsAmount) inclut la commission : seule la part nette
+        // revient au transporteur. Sans elle, la rémunération de base seule.
+        earnings: m.driverPayoutAmount + (m.adjustmentsPayoutAmount ?? 0),
         scheduledAt: m.scheduledAt,
         vehicleCode: m.vehicleCategory.code,
       );
