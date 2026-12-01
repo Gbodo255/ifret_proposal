@@ -120,5 +120,6 @@ class FakeServer {
           {'id': 'd2', 'type': 'SELFIE', 'status': 'REJECTED', 'expiresAt': null, 'rejectionReason': 'BLURRY_PHOTO'},
         ]);
     on('GET', r'carrier/vehicles/[^/]+/documents', (r, m) => []);
+    if (profile == 'SHIPPER') on('GET', 'missions', (r, m) => const FakePage([], {'page': 1, 'perPage': 20, 'total': 0, 'totalPages': 1}));
   }
 }
