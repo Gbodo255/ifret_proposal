@@ -1,5 +1,7 @@
 // Magasin du transporteur en mode serveur : disponibilité, offres en direct, étapes de mission,
 // positions (temps réel puis repli HTTP), gains et retraits. Faux serveur + faux temps réel.
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ifret/api/backend.dart';
 import 'package:ifret/api/realtime.dart';
@@ -22,7 +24,62 @@ Future<void> _settle() => Future<void>.delayed(const Duration(milliseconds: 20))
 const _atPickup = LatLng(6.3487, 2.4313);
 const _far = LatLng(6.40, 2.43);
 
+/// Dossier tout juste approuvé : aucun véhicule n'est encore attribué au transporteur (NO_VEHICLE),
+/// comme sur ifret_backend_v2. [staleGet] : la lecture de la disponibilité ne donne pas le motif.
+({FakeServer server, CarrierBackend carrier, List<String?> assigned}) _withoutVehicle({bool staleGet = false}) {
+  final server = FakeServer(profile: 'CARRIER', carrierStatus: 'ACTIVE');
+  final carrier = CarrierBackend(server);
+  final assigned = <String?>[];
+  bool hasVehicle() => assigned.isNotEmpty && assigned.last != null;
+  Map<String, Object?> availability({bool stale = false}) => {
+        'availability': carrier.availability,
+        'eligibility': {'eligible': hasVehicle() || stale, 'reasons': hasVehicle() || stale ? [] : ['NO_VEHICLE']},
+        'lastLocationAt': null,
+      };
+  Map<String, Object?> vehicle(String id, String status) => {'id': id, 'category': {'code': 'TRUCK_10T'}, 'plateNumber': 'AB1234RB', 'payloadKg': 10000, 'status': status};
+  server
+    ..on('GET', 'driver/availability', (r, m) => availability(stale: staleGet))
+    ..on('PUT', 'driver/availability', (r, m) {
+      final wanted = (jsonDecode(r.body) as Map)['availability'];
+      if (wanted == 'ONLINE' && !hasVehicle()) return const FakeError(422, 'DRIVER_NOT_ELIGIBLE', details: {'reasons': ['NO_VEHICLE']});
+      carrier.availability = '$wanted';
+      return availability();
+    })
+    ..on('GET', 'carrier/drivers', (r, m) => [
+          {'id': 'dr-owner', 'isOwner': true, 'status': 'ACTIVE', 'assignedVehicle': hasVehicle() ? {'id': assigned.last} : null},
+          {'id': 'dr-2', 'isOwner': false, 'status': 'ACTIVE', 'assignedVehicle': null},
+        ])
+    ..on('GET', 'carrier/vehicles', (r, m) => [vehicle('v0', 'RETIRED'), vehicle('v1', 'ACTIVE')])
+    ..on('PUT', 'carrier/vehicles/v1/driver', (r, m) {
+      assigned.add((jsonDecode(r.body) as Map)['driverId'] as String?);
+      return vehicle('v1', 'ACTIVE');
+    });
+  return (server: server, carrier: carrier, assigned: assigned);
+}
+
 void main() {
+  test('dossier tout juste approuvé : le transporteur prend son véhicule validé (NO_VEHICLE)', () async {
+    final f = _withoutVehicle();
+    final store = AppStore(api: f.server.backend(), realtime: FakeRealtime());
+    await store.login('0197000012', 'motdepasse');
+    expect(f.assigned, ['dr-owner']);
+    expect(f.server.requests.lastWhere((r) => r.url.path.endsWith('/driver')).headers['x-active-profile'], 'CARRIER');
+    expect(store.driving.eligible, isTrue);
+    expect(store.driving.reasons, isEmpty);
+    await store.setOnline(true);
+    expect(store.driving.availability, Availability.online);
+  });
+
+  test('passage en ligne refusé pour NO_VEHICLE : véhicule pris, puis nouvel essai', () async {
+    final f = _withoutVehicle(staleGet: true);
+    final store = AppStore(api: f.server.backend(), realtime: FakeRealtime());
+    await store.login('0197000012', 'motdepasse');
+    expect(f.assigned, isEmpty);
+    await store.setOnline(true);
+    expect(f.assigned, ['dr-owner']);
+    expect(store.driving.availability, Availability.online);
+    expect(f.server.calls.where((c) => c == 'PUT driver/availability'), hasLength(2));
+  });
   test('transporteur inéligible : le refus garde les motifs du serveur', () async {
     final (store, carrier, _, server) = await _signedIn(eligible: false);
     expect(server.calls, containsAll(['GET driver/availability', 'GET driver/dispatches', 'GET carrier/balance', 'GET carrier/payouts']));

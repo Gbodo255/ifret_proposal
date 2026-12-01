@@ -224,6 +224,26 @@ class Backend {
         await client.patch('carrier/vehicles/$id', profile: _carrier, body: {'vehicleCategoryId': categoryId, 'plateNumber': plate, 'payloadKg': payloadKg}) as Json,
       );
 
+  /// Membres de l'équipe, le transporteur lui-même en premier.
+  Future<List<TeamDriverDto>> teamDrivers() async =>
+      [for (final d in await client.get('carrier/drivers', profile: _carrier) as List) TeamDriverDto.fromJson(d as Json)];
+
+  /// Confie le véhicule [vehicleId] à un membre ACTIVE de l'équipe (ou le reprend avec null).
+  Future<VehicleDto> assignVehicle(String vehicleId, String? driverId) async =>
+      VehicleDto.fromJson(await client.put('carrier/vehicles/$vehicleId/driver', profile: _carrier, body: {'driverId': driverId}) as Json);
+
+  /// Le transporteur conduit lui-même : l'approbation du dossier ne lui attribue aucun véhicule,
+  /// et le serveur refuse alors de le passer en ligne (motif NO_VEHICLE). Sans véhicule, il
+  /// prend son premier véhicule validé. Rend vrai si un véhicule vient de lui être attribué.
+  Future<bool> driveOwnVehicle() async {
+    final owner = (await teamDrivers()).where((d) => d.isOwner).firstOrNull;
+    if (owner == null || owner.status != 'ACTIVE' || owner.assignedVehicleId != null) return false;
+    final vehicle = (await vehicles()).where((v) => v.status == 'ACTIVE').firstOrNull;
+    if (vehicle == null) return false;
+    await assignVehicle(vehicle.id, owner.id);
+    return true;
+  }
+
   /// Pièces personnelles du transporteur (identité, permis, selfie).
   Future<List<DocumentDto>> carrierDocuments() async =>
       [for (final d in await client.get('carrier/documents', profile: _carrier) as List) DocumentDto.fromJson(d as Json)];

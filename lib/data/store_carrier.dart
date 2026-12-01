@@ -160,18 +160,36 @@ extension StoreCarrier on AppStore {
     online = _d.online;
   }
 
+  /// Motif NO_VEHICLE (dossier tout juste approuvé) : le transporteur prend son véhicule validé.
   Future<void> loadAvailability() async {
     if (!live) return;
-    final a = await _api.availability();
+    var a = await _api.availability();
+    if (a.reasons.contains('NO_VEHICLE')) {
+      try {
+        if (await _api.driveOwnVehicle()) a = await _api.availability();
+      } on ApiException {
+        // Les motifs du serveur restent affichés.
+      }
+    }
     update(() => _applyAvailability(a));
   }
 
   /// Passe en ligne ou hors ligne. Refus DRIVER_NOT_ELIGIBLE : les motifs vont dans `driving.reasons`
   /// et l'erreur remonte à l'écran.
+  ///
+  /// Motif NO_VEHICLE seul : le transporteur prend d'abord son véhicule validé, puis réessaie.
   Future<void> setOnline(bool on) async {
     if (!live) return update(() => online = on);
     try {
-      final a = await _api.setAvailability(on);
+      AvailabilityDto a;
+      try {
+        a = await _api.setAvailability(on);
+      } on ApiException catch (e) {
+        final d = e.details;
+        final noVehicle = e.code == 'DRIVER_NOT_ELIGIBLE' && d is Map && asStrings(d['reasons']).contains('NO_VEHICLE');
+        if (!on || !noVehicle || !await _api.driveOwnVehicle()) rethrow;
+        a = await _api.setAvailability(on);
+      }
       update(() => _applyAvailability(a));
       if (on) await loadOffers();
     } on ApiException catch (e) {
