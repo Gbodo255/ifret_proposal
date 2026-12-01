@@ -356,7 +356,9 @@ class Mission {
         from: Place(m.pickupAddress, '', 0, 0),
         to: Place(m.dropoffAddress, '', 0, 0),
         status: m.status,
-        earnings: m.driverPayoutAmount + m.adjustmentsAmount,
+        // Le brut des ajustements (adjustmentsAmount) inclut la commission : seule la part nette
+        // revient au transporteur. Sans elle, la rémunération de base seule.
+        earnings: m.driverPayoutAmount + (m.adjustmentsPayoutAmount ?? 0),
         scheduledAt: m.scheduledAt,
         vehicleCode: m.vehicleCategory.code,
       );
