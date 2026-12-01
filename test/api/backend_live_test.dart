@@ -26,9 +26,9 @@ const _withAdmin = _adminEmail != '' && _adminPassword != '' && _adminTotpSecret
 /// Cotonou, dans la zone ouverte.
 const _cotonou = LatLng(6.3654, 2.4183);
 
-/// Le serveur limite les inscriptions à 5 par heure et par adresse IP, et croit l'en-tête
-/// X-Forwarded-For venu de la boucle locale (`trust proxy`) : chaque client du test se présente
-/// sous une adresse privée à lui, pour pouvoir relancer la suite sans attendre.
+/// Le serveur limite les inscriptions par numéro (3 par heure) et par adresse IP (100 par heure),
+/// et croit l'en-tête X-Forwarded-For venu de la boucle locale (`trust proxy`) : chaque client du
+/// test prend un numéro au hasard et une adresse privée à lui, pour relancer la suite sans attendre.
 class _ForwardedClient extends http.BaseClient {
   final _inner = http.Client();
   final _ip = '10.${Random().nextInt(255)}.${Random().nextInt(255)}.${Random().nextInt(254) + 1}';
