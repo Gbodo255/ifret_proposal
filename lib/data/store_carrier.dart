@@ -7,8 +7,9 @@ part of 'store.dart';
 /// Position actuelle de l'appareil, fournie par l'écran (GPS) ; nulle si inconnue.
 typedef PositionSource = Future<LocationPoint?> Function();
 
-/// Intervalle d'envoi des positions (le serveur en accepte une toutes les 3 s au plus).
-const kLocationInterval = Duration(seconds: 3);
+/// Intervalle d'envoi des positions. Le serveur en accepte une toutes les 3 s au plus
+/// (`SET … PX 3000 NX`) : 4 s laissent une marge à la gigue du minuteur et du réseau.
+const kLocationInterval = Duration(seconds: 4);
 
 /// Points gardés pour l'envoi HTTP quand le temps réel est coupé : envoyés par lots de 5 à 20.
 const _batchMin = 5, _batchMax = 20, _pendingMax = 200;
@@ -47,6 +48,11 @@ class CarrierState {
 
   Timer? _ticker;
   PositionSource? _position;
+
+  /// Écrans qui demandent le suivi (coques du transporteur) : une coque qui en remplace une
+  /// autre ne doit pas l'arrêter. Le suivi tourne tant qu'il y en a une et que l'app est visible.
+  int _trackers = 0;
+  bool _paused = false;
   bool _ticking = false;
   bool _flushing = false;
   final _pending = <LocationPoint>[];
@@ -66,6 +72,8 @@ class CarrierState {
     _ticker?.cancel();
     _ticker = null;
     _position = null;
+    _trackers = 0;
+    _paused = false;
     _pending.clear();
     availability = Availability.offline;
     eligible = true;
@@ -192,16 +200,37 @@ extension StoreCarrier on AppStore {
 
   /// Envoie la position toutes les [kLocationInterval] tant que l'app est au premier plan
   /// et que le transporteur est en ligne ou en mission. Sans effet en démonstration.
+  ///
+  /// Chaque appel doit être suivi d'un [stopTracking] : le suivi ne s'arrête qu'au dernier, si bien
+  /// qu'une coque qui remplace l'autre (retour à l'accueil) ne le coupe pas.
   void startTracking(PositionSource source) {
     if (!live) return;
     _d._position = source;
-    _d._ticker ??= Timer.periodic(kLocationInterval, (_) => reportPosition());
+    _d._trackers++;
+    _syncTracking();
   }
 
-  /// Arrête l'envoi (app en arrière-plan, écran fermé). Les points en attente partent plus tard.
+  /// Rend la demande faite par [startTracking]. Les points en attente partent plus tard.
   void stopTracking() {
-    _d._ticker?.cancel();
-    _d._ticker = null;
+    if (_d._trackers > 0) _d._trackers--;
+    _syncTracking();
+  }
+
+  /// App en arrière-plan ([paused] vrai) ou revenue au premier plan : le suivi s'arrête ou reprend,
+  /// sans toucher aux demandes des écrans.
+  void pauseTracking(bool paused) {
+    _d._paused = paused;
+    _syncTracking();
+  }
+
+  void _syncTracking() {
+    final run = live && _d._trackers > 0 && !_d._paused;
+    if (run) {
+      _d._ticker ??= Timer.periodic(kLocationInterval, (_) => reportPosition());
+    } else {
+      _d._ticker?.cancel();
+      _d._ticker = null;
+    }
   }
 
   /// Un envoi : par le temps réel, ou mis de côté pour `POST /driver/locations` s'il est coupé.

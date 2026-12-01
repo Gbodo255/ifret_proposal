@@ -128,6 +128,29 @@ void main() {
     expect(store.driving.tracking, isFalse);
   });
 
+  test('suivi demandé par deux coques successives : il ne s’arrête qu’à la dernière', () async {
+    final (store, _, _, _) = await _signedIn();
+    Future<LocationPoint?> source() async => LocationPoint(6.35, 2.43, DateTime.now());
+    store.startTracking(source); // première coque
+    store.startTracking(source); // nouvelle coque (retour à l'accueil)
+    store.stopTracking(); // l'ancienne est fermée
+    expect(store.driving.tracking, isTrue);
+    store.pauseTracking(true);
+    expect(store.driving.tracking, isFalse);
+    store.pauseTracking(false);
+    expect(store.driving.tracking, isTrue);
+    store.stopTracking();
+    expect(store.driving.tracking, isFalse);
+    store.stopTracking(); // en trop : sans effet
+    store.startTracking(source);
+    expect(store.driving.tracking, isTrue);
+    store.stopTracking();
+  });
+
+  test('positions envoyées au plus toutes les 4 s (le serveur en refuse une sous 3 s)', () {
+    expect(kLocationInterval, greaterThanOrEqualTo(const Duration(seconds: 4)));
+  });
+
   test('gains, relevé, retrait (clé d’idempotence) puis annulation', () async {
     final (store, carrier, rt, server) = await _signedIn();
     expect(store.driving.balance!.balance, 54208);
