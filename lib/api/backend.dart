@@ -4,13 +4,18 @@ import 'client.dart';
 import 'config.dart';
 import 'dto.dart';
 
+export 'backend_carrier.dart';
+export 'backend_comms.dart';
+export 'backend_shipper.dart';
 export 'client.dart';
 export 'dto.dart';
 
-/// Les appels au serveur dont l'app a besoin, groupés par domaine (lots 0 à 3 du backend).
+/// Les appels au serveur dont l'app a besoin, groupés par domaine.
 ///
-/// Courses, missions, paiements et messagerie n'existent pas encore côté serveur :
-/// ils restent simulés dans `AppStore`.
+/// Ici : compte, catalogue, adresses, devis, dossier transporteur et dépôt de fichiers (lots 0 à 3).
+/// Les lots 4 à 11 sont des extensions, une par domaine : `backend_shipper.dart` (courses du
+/// chargeur, paiements), `backend_carrier.dart` (conduite, offres, missions, gains),
+/// `backend_comms.dart` (messagerie, notifications, appareils, signalements, documents légaux).
 class Backend {
   Backend(this.client);
 
@@ -188,6 +193,16 @@ class Backend {
         if (promoCode != null && promoCode.isNotEmpty) 'promoCode': promoCode,
       }) as Json);
 
+  // ───────────── Fichiers ─────────────
+
+  /// Dépose un fichier sur le stockage et rend sa clé, à donner ensuite dans l'appel métier
+  /// (photos de mission, de chat, de signalement, pièces du dossier). JPEG ou PNG, 10 Mo au plus.
+  Future<String> uploadFile(FilePurpose purpose, List<int> bytes, String mimeType) async {
+    final ticket = UploadTicket.fromJson(await client.post('files/upload-url', body: {'purpose': purpose.wire, 'mimeType': mimeType, 'size': bytes.length}) as Json);
+    await client.upload(ticket.url, ticket.headers, bytes, uploadHost: ApiConfig.uploadHost);
+    return ticket.key;
+  }
+
   // ───────────── Transporteur : dossier ─────────────
 
   static const _carrier = ApiProfile.carrier;
@@ -218,9 +233,8 @@ class Backend {
 
   /// Dépose le fichier puis l'attache au dossier : à la personne, ou au véhicule [vehicleId].
   Future<DocumentDto> addDocument(String type, List<int> bytes, String mimeType, {String? vehicleId, String? expiresAt}) async {
-    final ticket = UploadTicket.fromJson(await client.post('files/upload-url', body: {'purpose': 'DOCUMENT', 'mimeType': mimeType, 'size': bytes.length}) as Json);
-    await client.upload(ticket.url, ticket.headers, bytes, uploadHost: ApiConfig.uploadHost);
+    final key = await uploadFile(FilePurpose.document, bytes, mimeType);
     final path = vehicleId == null ? 'carrier/documents' : 'carrier/vehicles/$vehicleId/documents';
-    return DocumentDto.fromJson(await client.post(path, profile: _carrier, body: {'type': type, 'fileKey': ticket.key, 'expiresAt': ?expiresAt}) as Json);
+    return DocumentDto.fromJson(await client.post(path, profile: _carrier, body: {'type': type, 'fileKey': key, 'expiresAt': ?expiresAt}) as Json);
   }
 }

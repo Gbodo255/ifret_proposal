@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -72,9 +73,12 @@ class MemoryTokenStore implements TokenStore {
 /// d'accès et le renouvelle une fois si le serveur le refuse.
 class ApiClient {
   ApiClient({required String baseUrl, required this.tokenStore, http.Client? httpClient, this.timeout = const Duration(seconds: 20)})
-      : _root = Uri.parse(baseUrl.endsWith('/') ? '${baseUrl}api/v1/' : '$baseUrl/api/v1/'),
+      : baseUrl = baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl,
+        _root = Uri.parse(baseUrl.endsWith('/') ? '${baseUrl}api/v1/' : '$baseUrl/api/v1/'),
         _http = httpClient ?? http.Client();
 
+  /// Adresse du serveur, sans `/api/v1` ni barre finale (le temps réel s'y connecte aussi).
+  final String baseUrl;
   final Uri _root;
   final http.Client _http;
   final TokenStore tokenStore;
@@ -86,7 +90,14 @@ class ApiClient {
   /// Appelé quand la session ne peut plus être renouvelée : retour à l'accueil.
   void Function()? onSessionExpired;
 
+  /// Appelé à chaque nouveau jeton (connexion, renouvellement) et à la déconnexion (nul) :
+  /// le temps réel se reconnecte avec le nouveau jeton.
+  final tokenListeners = <void Function(String? accessToken)>[];
+
   bool get signedIn => _tokens != null;
+
+  /// Jeton d'accès courant, nul hors session.
+  String? get accessToken => _tokens?.access;
 
   /// Reprend la session enregistrée au lancement. Vrai s'il y en a une.
   Future<bool> restore() async => (_tokens = await tokenStore.read()) != null;
@@ -94,29 +105,58 @@ class ApiClient {
   Future<void> saveTokens(Tokens tokens) async {
     _tokens = tokens;
     await tokenStore.write(tokens);
+    _tokensChanged();
   }
 
   Future<void> clearTokens() async {
     _tokens = null;
     await tokenStore.clear();
+    _tokensChanged();
+  }
+
+  void _tokensChanged() {
+    for (final listener in List.of(tokenListeners)) {
+      listener(_tokens?.access);
+    }
+  }
+
+  /// Renouvelle le jeton d'accès (ex. refusé par le temps réel). Faux si la session est perdue.
+  Future<bool> refreshSession() => _tokens == null ? Future.value(false) : _refresh();
+
+  /// Clé pour `Idempotency-Key` : la même clé rejouée ne crée pas deux paiements ou deux retraits.
+  static String newIdempotencyKey() {
+    final random = Random.secure();
+    return [for (var i = 0; i < 16; i++) random.nextInt(256).toRadixString(16).padLeft(2, '0')].join();
   }
 
   Future<dynamic> get(String path, {ApiProfile? profile, Map<String, String>? query}) => send('GET', path, profile: profile, query: query);
-  Future<dynamic> post(String path, {Object? body, ApiProfile? profile, bool auth = true}) => send('POST', path, body: body, profile: profile, auth: auth);
+  Future<dynamic> post(String path, {Object? body, ApiProfile? profile, bool auth = true, String? idempotencyKey}) =>
+      send('POST', path, body: body, profile: profile, auth: auth, idempotencyKey: idempotencyKey);
   Future<dynamic> patch(String path, {Object? body, ApiProfile? profile}) => send('PATCH', path, body: body, profile: profile);
   Future<dynamic> put(String path, {Object? body, ApiProfile? profile}) => send('PUT', path, body: body, profile: profile);
   Future<dynamic> delete(String path, {Object? body, ApiProfile? profile}) => send('DELETE', path, body: body, profile: profile);
 
   /// Envoie la requête et rend le contenu de `data` (nul pour une réponse 204).
-  Future<dynamic> send(String method, String path, {Object? body, ApiProfile? profile, Map<String, String>? query, bool auth = true}) async {
-    var response = await _once(method, path, body: body, profile: profile, query: query, auth: auth);
+  Future<dynamic> send(String method, String path, {Object? body, ApiProfile? profile, Map<String, String>? query, bool auth = true, String? idempotencyKey}) async =>
+      (await sendWithMeta(method, path, body: body, profile: profile, query: query, auth: auth, idempotencyKey: idempotencyKey)).data;
+
+  /// Comme [send], mais rend aussi `meta` (pagination, curseur, non-lus).
+  Future<({dynamic data, Map<String, dynamic> meta})> sendWithMeta(String method, String path,
+      {Object? body, ApiProfile? profile, Map<String, String>? query, bool auth = true, String? idempotencyKey}) async {
+    var response = await _once(method, path, body: body, profile: profile, query: query, auth: auth, idempotencyKey: idempotencyKey);
     if (response.statusCode == 401 && auth && _tokens != null && await _refresh()) {
-      response = await _once(method, path, body: body, profile: profile, query: query, auth: auth);
+      response = await _once(method, path, body: body, profile: profile, query: query, auth: auth, idempotencyKey: idempotencyKey);
     }
-    return _decode(response);
+    return _decodeWithMeta(response);
   }
 
-  Future<http.Response> _once(String method, String path, {Object? body, ApiProfile? profile, Map<String, String>? query, required bool auth}) async {
+  /// Une page d'une liste (`?page=&perPage=`, ou curseur `before=`) avec son `meta`.
+  Future<({List<dynamic> items, Map<String, dynamic> meta})> getPage(String path, {ApiProfile? profile, Map<String, String>? query}) async {
+    final r = await sendWithMeta('GET', path, profile: profile, query: query);
+    return (items: (r.data as List?) ?? const [], meta: r.meta);
+  }
+
+  Future<http.Response> _once(String method, String path, {Object? body, ApiProfile? profile, Map<String, String>? query, required bool auth, String? idempotencyKey}) async {
     final request = http.Request(method, _root.resolve(path).replace(queryParameters: query?.isEmpty ?? true ? null : query))
       ..headers['accept'] = 'application/json'
       ..headers['accept-language'] = 'fr';
@@ -127,6 +167,7 @@ class ApiClient {
     }
     if (auth && _tokens != null) request.headers['authorization'] = 'Bearer ${_tokens!.access}';
     if (profile != null) request.headers['x-active-profile'] = profile.header;
+    if (idempotencyKey != null) request.headers['idempotency-key'] = idempotencyKey;
     try {
       return await http.Response.fromStream(await _http.send(request).timeout(timeout));
     } on TimeoutException {
@@ -154,11 +195,17 @@ class ApiClient {
         }
       }();
 
-  dynamic _decode(http.Response response) {
+  dynamic _decode(http.Response response) => _decodeWithMeta(response).data;
+
+  ({dynamic data, Map<String, dynamic> meta}) _decodeWithMeta(http.Response response) {
     final text = utf8.decode(response.bodyBytes);
     final json = text.isEmpty ? null : _tryJson(text);
     if (response.statusCode >= 200 && response.statusCode < 300) {
-      return json is Map<String, dynamic> && json.containsKey('data') ? json['data'] : json;
+      if (json is Map<String, dynamic> && json.containsKey('data')) {
+        final meta = json['meta'];
+        return (data: json['data'], meta: meta is Map<String, dynamic> ? meta : const <String, dynamic>{});
+      }
+      return (data: json, meta: const <String, dynamic>{});
     }
     final error = json is Map<String, dynamic> ? json['error'] : null;
     if (error is Map<String, dynamic>) {
