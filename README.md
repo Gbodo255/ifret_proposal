@@ -2,6 +2,10 @@
 
 i-fret, un service ILT
 
+## Branches
+
+Branches de travail → `dev` → `staging` → `main`. Tout passe d'abord par `dev` ; `staging` n'accepte que les PR venant de `dev`, et `main` que celles venant de `staging` (contrôle `.github/workflows/branch-flow.yml`).
+
 ## Getting Started
 
 This project is a starting point for a Flutter application.

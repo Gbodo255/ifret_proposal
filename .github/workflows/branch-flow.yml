@@ -1,0 +1,29 @@
+name: Branch flow
+
+# Branch flow: work branches -> dev -> staging -> main.
+# A pull request into staging must come from dev, one into main from staging.
+on:
+  pull_request:
+    branches: [staging, main]
+
+permissions: {}
+
+jobs:
+  branch-flow:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the source branch
+        env:
+          BASE: ${{ github.base_ref }}
+          HEAD: ${{ github.head_ref }}
+        run: |
+          case "$BASE" in
+            staging) expected=dev ;;
+            main) expected=staging ;;
+            *) exit 0 ;;
+          esac
+          if [ "$HEAD" != "$expected" ]; then
+            echo "::error::$BASE n'accepte que les PR venant de $expected (reçu : $HEAD). Flux : dev -> staging -> main."
+            exit 1
+          fi
+          echo "OK : $HEAD -> $BASE"
