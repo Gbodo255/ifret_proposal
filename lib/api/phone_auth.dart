@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 
-import 'config.dart';
 import 'errors.dart';
 
 /// Preuve que le numéro reçoit bien les SMS. Firebase envoie le code, puis rend un jeton
@@ -13,8 +12,9 @@ abstract class PhoneAuth {
   /// Vrai une fois `Firebase.initializeApp` réussi (Android et iOS, voir `main.dart`).
   static bool firebaseReady = false;
 
-  /// Firebase dès qu'il est prêt, sauf avec `FAKE_PHONE_AUTH=true` (serveur sans Firebase).
-  factory PhoneAuth.fromConfig() => firebaseReady && !ApiConfig.fakePhoneAuth ? FirebasePhoneAuth() : FakePhoneAuth();
+  /// Firebase Phone Auth. Sans Firebase initialisé (web, échec au lancement), aucun code ne
+  /// peut partir : chaque essai rend une erreur claire à l'utilisateur, sans repli silencieux.
+  factory PhoneAuth.fromConfig() => firebaseReady ? FirebasePhoneAuth() : UnavailablePhoneAuth();
 
   /// Envoie le code par SMS à [phone] (format `+229…`). [resend] : nouveau code au même numéro.
   Future<void> sendCode(String phone, {bool resend = false});
@@ -26,18 +26,19 @@ abstract class PhoneAuth {
   ValueListenable<bool> get autoVerified;
 }
 
-/// Sans Firebase : le serveur local, sans compte de service Firebase, accepte `fake-phone:<numéro>`.
-class FakePhoneAuth implements PhoneAuth {
+/// Firebase n'a pas pu démarrer : la vérification par SMS est impossible, et l'écran le dit.
+class UnavailablePhoneAuth implements PhoneAuth {
+  static const _error = ApiException(0, 'SMS_UNAVAILABLE', 'Firebase is not initialized');
   final _auto = ValueNotifier(false);
 
   @override
   ValueListenable<bool> get autoVerified => _auto;
 
   @override
-  Future<void> sendCode(String phone, {bool resend = false}) async {}
+  Future<void> sendCode(String phone, {bool resend = false}) async => throw _error;
 
   @override
-  Future<String> confirm(String phone, String smsCode) async => 'fake-phone:$phone';
+  Future<String> confirm(String phone, String smsCode) async => throw _error;
 }
 
 /// Firebase Phone Auth.

@@ -1,8 +1,7 @@
 part of 'store.dart';
 
-// Chargeur, mode serveur (lots 6 à 9) : commande d'une course, paiements (acompte, solde,
+// Chargeur (lots 6 à 9) : commande d'une course, paiements (acompte, solde,
 // reste dû), recherche, suivi en direct, ajustements, annulation, reçus, notation, réclamation.
-// Les écrans gardent un seul chemin : en démonstration, les méthodes gardent le comportement en mémoire.
 
 /// Statuts d'une course en cours, pour la charger quelle que soit son ancienneté.
 const _ongoingStatuses = [
@@ -215,7 +214,7 @@ Course courseFromSummary(MissionSummaryDto s, {Course? previous, MissionDto? det
 }
 
 extension StoreShipper on AppStore {
-  Backend get _shipperApi => api!;
+  Backend get _shipperApi => api;
 
   /// Course complète du serveur, si elle est chargée.
   MissionDto? detailOf(Course c) => c.id == null ? null : shipping.details[c.id];
@@ -227,7 +226,7 @@ extension StoreShipper on AppStore {
   List<Course> get owedCourses => courses.where((c) => c.outstandingAmount > 0).toList();
 
   /// Nombre total de courses (le serveur pagine).
-  int get courseCount => live && shipping.total > courses.length ? shipping.total : courses.length;
+  int get courseCount => shipping.total > courses.length ? shipping.total : courses.length;
 
   Course? _courseById(String id) => courses.where((c) => c.id == id).firstOrNull;
 
@@ -246,7 +245,6 @@ extension StoreShipper on AppStore {
   /// première page de toutes les courses.
   /// Une erreur du serveur ou du réseau garde la liste connue, sans empêcher la connexion.
   Future<void> _refreshShipper() async {
-    if (!live) return;
     final ApiPage<MissionSummaryDto> ongoing, first;
     try {
       ongoing = await _shipperApi.missions(statuses: _ongoingStatuses, perPage: 50);
@@ -279,7 +277,7 @@ extension StoreShipper on AppStore {
 
   /// Page suivante de la liste des courses.
   Future<void> loadMoreCourses() async {
-    if (!live || !shipping.hasMore) return;
+    if (!shipping.hasMore) return;
     final next = await _shipperApi.missions(page: shipping.page + 1);
     update(() {
       for (final s in next.items) {
@@ -292,9 +290,8 @@ extension StoreShipper on AppStore {
     });
   }
 
-  /// Recharge une course complète et la rend. En démonstration : la course en mémoire.
+  /// Recharge une course complète et la rend.
   Future<Course> loadCourse(String ref) async {
-    if (!live) return course(ref);
     // Pas course(ref) : elle retombe sur la course en cours quand la référence est inconnue.
     final id = courses.where((c) => c.id == ref || c.ref == ref).firstOrNull?.id ?? ref;
     final m = await _shipperApi.mission(id);
@@ -344,17 +341,17 @@ extension StoreShipper on AppStore {
       if (d.quote != null) throw const ApiException(422, 'QUOTE_EXPIRED', 'Quote refreshed before ordering.');
     }
     final keys = <String>[];
-    for (final path in d.photos.where((p) => p != 'demo').take(4)) {
+    for (final path in d.photos.where((p) => p != kPhotoWithoutFile).take(4)) {
       final bytes = await XFile(path).readAsBytes();
       keys.add(await _shipperApi.uploadFile(FilePurpose.missionPhoto, bytes, path.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg'));
     }
-    String text(Place p) => p.detail.isEmpty || p.detail == p.name ? p.name : '${p.name}, ${p.detail}';
+    String text(Place? p) => p == null ? '' : p.detail.isEmpty || p.detail == p.name ? p.name : '${p.name}, ${p.detail}';
     final MissionDto m;
     try {
       m = await _shipperApi.createMission(
         quoteId: d.quote!.id,
         pickupAddress: text(d.pickup),
-        dropoffAddress: text(d.to),
+        dropoffAddress: text(d.dropoff),
         recipientName: d.recipientName.trim(),
         recipientPhone: intlPhone(d.recipientPhone),
         goodsPhotoKeys: keys,
@@ -384,7 +381,7 @@ extension StoreShipper on AppStore {
   }
 
   /// Demande payée : on repart d'un brouillon vide.
-  void resetDraft() => update(() => draft = Draft(dropoff: live ? null : Mock.arzeke));
+  void resetDraft() => update(() => draft = Draft());
 
   // ───────────── Paiements ─────────────
 
@@ -465,20 +462,12 @@ extension StoreShipper on AppStore {
 
   // ───────────── Annulation, reçus, notation, réclamation ─────────────
 
-  /// Ce que coûterait l'annulation maintenant. En démonstration : le barème de la maquette.
-  Future<CancellationPreviewDto> cancellationPreview(Course c) async {
-    if (!live || c.id == null) {
-      final rate = switch (c.status) { CourseStatus.enRoute => 10, CourseStatus.arrived => 30, _ => 0 };
-      final fee = c.deposit * rate ~/ 100;
-      return CancellationPreviewDto(status: MissionStatus.unknown, cancellable: c.status.active, free: fee == 0, depositPaid: c.deposit, retainedAmount: fee, refundAmount: c.deposit - fee);
-    }
-    return _shipperApi.cancellationPreview(c.id!);
-  }
+  /// Ce que coûterait l'annulation maintenant.
+  Future<CancellationPreviewDto> cancellationPreview(Course c) => _shipperApi.cancellationPreview(_serverId(c));
 
   /// Annule la course. [reason] : un des [shipperCancelReasons].
   Future<void> cancelCourse(Course c, String reason, {String? note}) async {
-    if (!live || c.id == null) return cancel(c);
-    final m = await _shipperApi.cancelMission(c.id!, reason, note: note);
+    final m = await _shipperApi.cancelMission(_serverId(c), reason, note: note);
     update(() {
       shipping.details[m.id] = m;
       _upsertCourse(courseFromMission(m, previous: c, goods: goodsCategories));
@@ -499,19 +488,22 @@ extension StoreShipper on AppStore {
 
   /// Note le transporteur. [reasons] : codes de [shipperRatingReasons].
   Future<void> rateCourse(Course c, int score, {List<String> reasons = const [], String? comment}) async {
-    if (live && c.id != null) await _shipperApi.rateMission(c.id!, RatingRequest(score, reasons: reasons, comment: comment));
+    if (c.id != null) await _shipperApi.rateMission(c.id!, RatingRequest(score, reasons: reasons, comment: comment));
     update(() => c.rating = score);
   }
 
+  /// Identifiant serveur de [c] ; une course jamais chargée depuis le serveur n'en a pas.
+  String _serverId(Course c) => c.id ?? (throw const ApiException(0, 'NOT_FOUND', 'Course not loaded from the server.'));
+
   Future<List<DisputeDto>> loadDisputes(Course c) async {
-    if (!live || c.id == null) return const [];
+    if (c.id == null) return const [];
     final list = await _shipperApi.disputes(c.id!);
     update(() => shipping.disputes[c.id!] = list);
     return list;
   }
 
   Future<DisputeDto?> openDispute(Course c, String description) async {
-    if (!live || c.id == null) return null;
+    if (c.id == null) return null;
     final d = await _shipperApi.openDispute(c.id!, description);
     update(() => shipping.disputes[c.id!] = [d, ...?shipping.disputes[c.id!]]);
     _reloadQuietly(c.id!);

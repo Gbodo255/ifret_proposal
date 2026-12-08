@@ -10,10 +10,12 @@ import 'package:ifret/api/realtime.dart';
 import 'package:ifret/app.dart';
 import 'package:ifret/data/store.dart';
 import 'package:ifret/routes.dart';
-import 'package:ifret/services/position.dart';
+import 'package:ifret/services/device.dart' show testPosition;
 
 import 'carrier_fake.dart';
 import 'fake_server.dart';
+import '../support/fakes.dart';
+import '../support/places.dart';
 
 Future<void> _wait(WidgetTester tester, [int ms = 1600]) async {
   for (var t = 0; t < ms; t += 200) {
@@ -63,7 +65,8 @@ void main() {
     await loader.load();
   });
 
-  tearDown(() => testPosition = Mock.cotonou);
+  setUp(() => testPosition = TestPlaces.cotonou);
+  tearDown(() => testPosition = null);
 
   testWidgets('en ligne refusé avec les motifs, puis offre reçue en direct et retirée ; positions envoyées', (tester) async {
     final (store, carrier, rt) = await _signIn(tester, eligible: false);
@@ -86,7 +89,7 @@ void main() {
     // Positions : une toutes les 4 s, par le temps réel.
     await _wait(tester, 8400);
     expect(rt.sentLocations.length, greaterThanOrEqualTo(2));
-    expect(rt.sentLocations.last.lat, Mock.cotonou.lat);
+    expect(rt.sentLocations.last.lat, TestPlaces.cotonou.lat);
 
     rt.emit(RealtimeEvent.dispatchRequest, fakeOffer());
     await _wait(tester);
@@ -135,7 +138,7 @@ void main() {
 
     await _tapText(tester, 'Je suis arrivé au chargement');
     expect(find.textContaining('Tu es à 2 km du chargement'), findsOneWidget);
-    testPosition = Mock.port;
+    testPosition = TestPlaces.port;
     await _tapText(tester, 'Je suis arrivé au chargement');
     expect(find.text('Photos du chargement'), findsOneWidget);
 

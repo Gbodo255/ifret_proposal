@@ -20,7 +20,7 @@ void startRequest(BuildContext context, {Vehicle? vehicle}) {
   context.go(R.cTrajet);
 }
 
-/// Ouvre l'écran qui correspond à l'état d'une course (en mode serveur, selon son statut exact).
+/// Ouvre l'écran qui correspond à l'état d'une course, selon son statut exact.
 void openCourse(BuildContext context, Course course) => context.go(
       course.serverStatus != null
           ? liveCourseRoute(course.serverStatus!)
@@ -313,33 +313,31 @@ class _CoursesState extends State<_Courses> {
       ),
       children: [
         PillWrap(options: labels, isOn: (l) => labels.indexOf(l) == _filter, onPick: (l) => setState(() => _filter = labels.indexOf(l))),
-        Loaded(
-          builder: (context) => Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 14,
-            children: [
-              if (_filter != 2) for (final course in active) ActiveCourseCard(course),
-              if (_filter == 1 && active.isEmpty) const EmptyCard(LucideIcons.package, 'Aucune course en cours', 'Tes demandes apparaissent ici dès l’acompte payé.'),
-              if (_filter != 1 && done.isNotEmpty)
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Padding(padding: const EdgeInsets.only(bottom: 2), child: Semantics(header: true, child: const Text('Terminées', style: Ts.h2))),
-                    for (final course in done)
-                      Li(
-                        icon: LucideIcons.package,
-                        title: course.route,
-                        subtitle: '${course.ref} · ${course.date}',
-                        trailing: AmountState(course.status == CourseStatus.cancelled ? '—' : formatNumber(course.total), courseLabel(course), tone: statusTone(course.status)),
-                        onTap: () => openCourse(context, course),
-                      ),
-                  ],
-                ),
-              // Le serveur pagine : la suite se charge à la demande.
-              if (context.store.live && context.store.shipping.hasMore)
-                AsyncCta('Voir plus de courses', tone: CtaTone.outline, action: () => context.store.loadMoreCourses()),
-            ],
-          ),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 14,
+          children: [
+            if (_filter != 2) for (final course in active) ActiveCourseCard(course),
+            if (_filter == 1 && active.isEmpty) const EmptyCard(LucideIcons.package, 'Aucune course en cours', 'Tes demandes apparaissent ici dès l’acompte payé.'),
+            if (_filter != 1 && done.isNotEmpty)
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(padding: const EdgeInsets.only(bottom: 2), child: Semantics(header: true, child: const Text('Terminées', style: Ts.h2))),
+                  for (final course in done)
+                    Li(
+                      icon: LucideIcons.package,
+                      title: course.route,
+                      subtitle: '${course.ref} · ${course.date}',
+                      trailing: AmountState(course.status == CourseStatus.cancelled ? '—' : formatNumber(course.total), courseLabel(course), tone: statusTone(course.status)),
+                      onTap: () => openCourse(context, course),
+                    ),
+                ],
+              ),
+            // Le serveur pagine : la suite se charge à la demande.
+            if (context.store.shipping.hasMore)
+              AsyncCta('Voir plus de courses', tone: CtaTone.outline, action: () => context.store.loadMoreCourses()),
+          ],
         ),
       ],
     );
@@ -362,7 +360,7 @@ class _MessagesState extends State<_Messages> {
         top: TabHeader('Messages', trailing: IconBtn(LucideIcons.headset, label: 'Assistance ILT', tone: IbTone.outline, onTap: () => context.go(R.cAide))),
         children: [
           SearchBox('Chercher une conversation', onChanged: (q) => setState(() => _query = q)),
-          Loaded(builder: (context) => ConversationList(Role.chargeur, query: _query)),
+          ConversationList(query: _query),
           const Padding(padding: EdgeInsets.symmetric(horizontal: 4), child: Lab('Une conversation s’ouvre avec le transporteur dès qu’il accepte ta demande.')),
         ],
       );

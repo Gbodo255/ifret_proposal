@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:flutter_map/flutter_map.dart';
-import 'package:latlong2/latlong.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../api/backend.dart' show ApiProfile;
 import '../data/store.dart';
 import '../services/device.dart';
 import '../theme/tokens.dart';
@@ -12,72 +14,210 @@ import 'brand.dart';
 import 'extras.dart';
 import 'ui.dart';
 
-// Carte OpenStreetMap (gratuite, sans clé). Pour passer à un autre fournisseur de tuiles
-// (MapTiler, Stadia…), il suffit de changer l'adresse ci-dessous.
-const _tiles = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+// Carte Google Maps (SDK Android / iOS). La clé est injectée à la compilation depuis `.env`
+// (voir docs/google-maps.md) ; les itinéraires et les adresses viennent du serveur.
 
 LatLng _ll(Place p) => LatLng(p.lat, p.lng);
 
-/// Fond de carte commun : tuiles, puis la mention obligatoire des contributeurs.
-List<Widget> _base(BuildContext context, {required double attributionInset}) => [
-      TileLayer(urlTemplate: _tiles, userAgentPackageName: 'com.ilt.ifret', maxNativeZoom: 19),
-      Align(
-        alignment: Alignment.bottomRight,
-        child: Padding(
-          padding: EdgeInsets.only(right: 8, bottom: attributionInset),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-            decoration: BoxDecoration(color: Colors.white.withValues(alpha: .85), borderRadius: BorderRadius.circular(4)),
-            child: const Text('© OpenStreetMap', style: TextStyle(fontSize: 10, color: Color(0xFF333029))),
-          ),
-        ),
-      ),
-    ];
+/// Clé de la carte, pour la retrouver dans les tests.
+const mapKey = ValueKey('ifret-google-map');
 
-const _noRotation = InteractionOptions(flags: InteractiveFlag.all & ~InteractiveFlag.rotate);
+/// Carte Google, ou, pendant `flutter test` (pas de vue native), un simple fond qui tient sa place.
+Widget _googleMap({
+  required CameraPosition initial,
+  Set<Marker> markers = const {},
+  Set<Polyline> polylines = const {},
+  EdgeInsets padding = EdgeInsets.zero,
+  MapCreatedCallback? onCreated,
+  CameraPositionCallback? onMove,
+  VoidCallback? onIdle,
+}) {
+  if (inTest) return const ColoredBox(key: mapKey, color: Color(0xFFEDEBE6), child: SizedBox.expand());
+  return GoogleMap(
+    key: mapKey,
+    initialCameraPosition: initial,
+    markers: markers,
+    polylines: polylines,
+    padding: padding,
+    onMapCreated: onCreated,
+    onCameraMove: onMove,
+    onCameraIdle: onIdle,
+    // Carte à plat, toujours orientée au nord, sans la barre d'outils Google ni le point bleu natif
+    // (la position de l'appareil est dessinée par l'app).
+    rotateGesturesEnabled: false,
+    tiltGesturesEnabled: false,
+    compassEnabled: false,
+    mapToolbarEnabled: false,
+    zoomControlsEnabled: false,
+    myLocationEnabled: false,
+    myLocationButtonEnabled: false,
+    indoorViewEnabled: false,
+    buildingsEnabled: false,
+    trafficEnabled: false,
+  );
+}
 
-/// Déplace la carte. Tant qu'elle n'a pas été affichée une première fois, son contrôleur refuse
-/// toute commande : on l'ignore, la carte s'ouvrira de toute façon sur le bon cadrage.
-void _whenShown(VoidCallback move) {
+/// Déplace la carte. Tant qu'elle n'est pas prête (pas encore affichée, ou dimensions inconnues sur
+/// Android pour un cadrage par limites), la commande échoue : on l'ignore.
+Future<void> _whenShown(Future<void> Function() move) async {
   try {
-    move();
-  } on Exception {
+    await move();
+  } catch (_) {
     // Carte pas encore affichée.
   }
 }
 
-/// Marqueur de chargement (anneau) ou de livraison (drapeau jaune), aux couleurs de la charte.
-class _Pin extends StatelessWidget {
-  const _Pin({required this.dropoff});
-  final bool dropoff;
+/// Rectangle qui englobe tous les points.
+LatLngBounds _bounds(Iterable<LatLng> points) {
+  var s = 90.0, w = 180.0, n = -90.0, e = -180.0;
+  for (final p in points) {
+    s = math.min(s, p.latitude);
+    n = math.max(n, p.latitude);
+    w = math.min(w, p.longitude);
+    e = math.max(e, p.longitude);
+  }
+  return LatLngBounds(southwest: LatLng(s, w), northeast: LatLng(n, e));
+}
 
-  @override
-  Widget build(BuildContext context) {
-    final c = context.c;
-    return Container(
-      decoration: BoxDecoration(
-        color: dropoff ? c.primary : c.surface,
-        shape: BoxShape.circle,
-        border: Border.all(color: c.ink, width: dropoff ? 2 : 6),
-        boxShadow: [BoxShadow(color: c.shadow, blurRadius: 10, offset: const Offset(0, 3))],
-      ),
-      child: dropoff ? Icon(LucideIcons.flag, size: 14, color: c.onPrimary) : null,
-    );
+// ───────────── Marqueurs ─────────────
+
+/// Pastille ronde dessinée une fois en image (le SDK Google n'affiche pas de widget comme marqueur).
+class _Disc {
+  const _Disc({
+    required this.size,
+    required this.fill,
+    required this.border,
+    required this.borderWidth,
+    this.icon,
+    this.iconSize = 0,
+    this.iconColor = Colors.transparent,
+    this.shadow,
+    this.shadowBlur = 0,
+    this.shadowOffset = Offset.zero,
+    this.halo = 0,
+  });
+
+  final double size;
+  final Color fill;
+  final Color border;
+  final double borderWidth;
+  final IconData? icon;
+  final double iconSize;
+  final Color iconColor;
+  final Color? shadow;
+  final double shadowBlur;
+  final Offset shadowOffset;
+
+  /// Auréole pleine autour de la pastille (couleur [shadow]), comme un `spreadRadius`.
+  final double halo;
+
+  /// Marge autour de la pastille pour l'ombre ou l'auréole ; identique sur les quatre côtés
+  /// pour que le centre de l'image reste le centre de la pastille.
+  double get _margin => math.max(halo, shadowBlur + shadowOffset.distance);
+
+  String get _id => [size, fill.toARGB32(), border.toARGB32(), borderWidth, icon?.codePoint, iconSize, iconColor.toARGB32(), shadow?.toARGB32(), shadowBlur, shadowOffset, halo].join('|');
+
+  Future<BitmapDescriptor> paint(double dpr) async {
+    final side = size + 2 * _margin;
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder)..scale(dpr);
+    final center = Offset(side / 2, side / 2);
+    final r = size / 2;
+    if (shadow != null && halo > 0) canvas.drawCircle(center, r + halo, Paint()..color = shadow!);
+    if (shadow != null && shadowBlur > 0) {
+      canvas.drawCircle(center + shadowOffset, r, Paint()..color = shadow!..maskFilter = MaskFilter.blur(BlurStyle.normal, Shadow.convertRadiusToSigma(shadowBlur)));
+    }
+    canvas.drawCircle(center, r, Paint()..color = border);
+    canvas.drawCircle(center, r - borderWidth, Paint()..color = fill);
+    final glyph = icon;
+    if (glyph != null) {
+      final text = TextPainter(
+        text: TextSpan(
+          text: String.fromCharCode(glyph.codePoint),
+          style: TextStyle(fontFamily: glyph.fontFamily, package: glyph.fontPackage, fontSize: iconSize, color: iconColor, height: 1),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      text.paint(canvas, center - Offset(text.width / 2, text.height / 2));
+    }
+    final px = (side * dpr).ceil();
+    final image = await recorder.endRecording().toImage(px, px);
+    final png = await image.toByteData(format: ui.ImageByteFormat.png);
+    image.dispose();
+    return BitmapDescriptor.bytes(png!.buffer.asUint8List(), width: side, height: side);
   }
 }
 
+/// Images des marqueurs déjà dessinées, partagées par toutes les cartes.
+final _bitmaps = <String, Future<BitmapDescriptor>>{};
+final _ready = <String, BitmapDescriptor>{};
+
+/// Marqueurs aux couleurs de la charte, dessinés à la demande puis gardés en cache.
+mixin _MarkerIcons<T extends StatefulWidget> on State<T> {
+  final _waiting = <String>{};
+
+  /// Image du marqueur si elle est prête ; sinon, la dessine et redessine la carte ensuite.
+  BitmapDescriptor? icon(_Disc disc) {
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final key = '${disc._id}@$dpr';
+    final done = _ready[key];
+    if (done != null) return done;
+    final future = _bitmaps[key] ??= disc.paint(dpr).then((b) => _ready[key] = b);
+    if (_waiting.add(key)) {
+      future.then((_) {
+        if (mounted) setState(() {});
+      }, onError: (Object _) {
+        // Dessin raté : on réessaiera au prochain affichage.
+        _bitmaps.remove(key);
+        _waiting.remove(key);
+      });
+    }
+    return null;
+  }
+
+  /// Marqueur centré sur [at] ; absent tant que son image n'est pas prête.
+  Marker? marker(String id, LatLng at, _Disc disc, {double z = 0}) {
+    final bitmap = icon(disc);
+    if (bitmap == null) return null;
+    return Marker(markerId: MarkerId(id), position: at, icon: bitmap, anchor: const Offset(.5, .5), zIndexInt: z.round(), consumeTapEvents: true);
+  }
+}
+
+/// Marqueur de chargement (anneau) ou de livraison (drapeau jaune), aux couleurs de la charte.
+_Disc _pin(IfretColors c, {required bool dropoff}) => _Disc(
+      size: 28,
+      fill: dropoff ? c.primary : c.surface,
+      border: c.ink,
+      borderWidth: dropoff ? 2 : 6,
+      icon: dropoff ? LucideIcons.flag : null,
+      iconSize: 14,
+      iconColor: c.onPrimary,
+      shadow: c.shadow,
+      shadowBlur: 10,
+      shadowOffset: const Offset(0, 3),
+    );
+
+/// Camion du transporteur.
+_Disc _truck(IfretColors c) => _Disc(
+      size: 44,
+      fill: c.primary,
+      border: c.ink,
+      borderWidth: 3,
+      icon: LucideIcons.truck,
+      iconSize: 18,
+      iconColor: c.onPrimary,
+      shadow: c.shadow,
+      shadowBlur: 12,
+      shadowOffset: const Offset(0, 4),
+    );
+
 /// Position de l'appareil : point bleu cerclé de blanc.
-const _hereDot = DecoratedBox(
-  decoration: BoxDecoration(
-    color: Color(0xFF1D5FC2),
-    shape: BoxShape.circle,
-    border: Border.fromBorderSide(BorderSide(color: Colors.white, width: 3)),
-    boxShadow: [BoxShadow(color: Color(0x331D5FC2), blurRadius: 0, spreadRadius: 6)],
-  ),
-);
+const _hereDot = _Disc(size: 18, fill: Color(0xFF1D5FC2), border: Colors.white, borderWidth: 3, shadow: Color(0x331D5FC2), halo: 6);
+
+// ───────────── Carte du trajet ─────────────
 
 /// Carte du trajet : chargement, livraison, tracé et position du transporteur.
-/// OpenStreetMap dans l'application ; fond de démonstration dans les tests.
+/// Google Maps dans l'application ; fond neutre (tests) quand [hasLiveMap] est faux.
 class IfMap extends StatefulWidget {
   const IfMap({super.key, this.pickup, this.dropoff, this.progress, this.route = const [], this.truck});
   final Place? pickup;
@@ -96,33 +236,41 @@ class IfMap extends StatefulWidget {
   State<IfMap> createState() => _IfMapState();
 }
 
-class _IfMapState extends State<IfMap> {
-  final _controller = MapController();
+class _IfMapState extends State<IfMap> with _MarkerIcons {
+  GoogleMapController? _controller;
+
+  // Place laissée à ce qui recouvre la carte : boutons flottants en haut, feuille du bas
+  // (qui empiète de 44 px, voir `MapSheetScreen`) ; le logo Google reste ainsi visible.
+  static const _padding = EdgeInsets.fromLTRB(0, 48, 0, 52);
+  static const _fitPadding = 40.0;
+
+  /// Points à faire tenir à l'écran : le trajet et, s'il est connu, l'itinéraire complet.
+  List<LatLng> get _framed => [
+        for (final p in [widget.pickup, widget.dropoff]) ?(p == null ? null : _ll(p)),
+        for (final p in widget.route) _ll(p),
+      ];
 
   /// Cadre la carte sur le trajet, ou sur le seul point connu.
-  CameraFit? get _fit {
-    final a = widget.pickup, b = widget.dropoff;
-    if (a == null || b == null) return null;
-    return CameraFit.bounds(bounds: LatLngBounds.fromPoints([_ll(a), _ll(b)]), padding: const EdgeInsets.fromLTRB(48, 96, 48, 72));
+  Future<void> _fit({bool animate = false}) async {
+    final controller = _controller;
+    if (controller == null) return;
+    final points = _framed;
+    if (points.isEmpty) return;
+    final b = _bounds(points);
+    final update = b.southwest == b.northeast ? CameraUpdate.newLatLngZoom(points.first, 14) : CameraUpdate.newLatLngBounds(b, _fitPadding);
+    await _whenShown(() => animate ? controller.animateCamera(update) : controller.moveCamera(update));
   }
 
   @override
   void didUpdateWidget(IfMap old) {
     super.didUpdateWidget(old);
-    if (!hasLiveMap || (old.pickup == widget.pickup && old.dropoff == widget.dropoff)) return;
-    final fit = _fit, only = widget.pickup ?? widget.dropoff;
-    _whenShown(() {
-      if (fit != null) {
-        _controller.fitCamera(fit);
-      } else if (only != null) {
-        _controller.move(_ll(only), 14);
-      }
-    });
+    if (old.pickup == widget.pickup && old.dropoff == widget.dropoff) return;
+    _fit(animate: true);
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _controller?.dispose();
     super.dispose();
   }
 
@@ -134,48 +282,27 @@ class _IfMapState extends State<IfMap> {
     final truckAt = truck != null ? _ll(truck) : (a != null && b != null && t != null ? LatLng(a.lat + (b.lat - a.lat) * t, a.lng + (b.lng - a.lng) * t) : null);
     final c = context.c;
     final here = context.store.here;
-    return FlutterMap(
-      mapController: _controller,
-      options: MapOptions(
-        initialCenter: _ll(a ?? b ?? here ?? Mock.cotonou),
-        initialZoom: 14,
-        initialCameraFit: _fit,
-        backgroundColor: c.fillSoft,
-        interactionOptions: _noRotation,
-      ),
-      children: [
-        ..._base(context, attributionInset: 52),
-        // Itinéraire du serveur (`routePolyline`) ; à défaut, trait droit entre les deux points.
-        if (line.isNotEmpty)
-          PolylineLayer(
-            polylines: [
-              Polyline(points: line, strokeWidth: 8, color: Colors.white),
-              Polyline(points: line, strokeWidth: 4, color: c.ink),
-            ],
-          ),
-        MarkerLayer(
-          markers: [
-            if (here != null) Marker(point: _ll(here), width: 18, height: 18, child: _hereDot),
-            if (a != null) Marker(point: _ll(a), width: 28, height: 28, child: const _Pin(dropoff: false)),
-            if (b != null) Marker(point: _ll(b), width: 28, height: 28, child: const _Pin(dropoff: true)),
-            if (truckAt != null)
-              Marker(
-                point: truckAt,
-                width: 44,
-                height: 44,
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: c.primary,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: c.ink, width: 3),
-                    boxShadow: [BoxShadow(color: c.shadow, blurRadius: 12, offset: const Offset(0, 4))],
-                  ),
-                  child: Icon(LucideIcons.truck, size: 18, color: c.onPrimary),
-                ),
-              ),
-          ],
-        ),
-      ],
+    return _googleMap(
+      initial: CameraPosition(target: _ll(a ?? b ?? here ?? kDefaultMapCenter), zoom: 14),
+      padding: _padding,
+      onCreated: (controller) {
+        _controller = controller;
+        // Le cadrage par limites demande des dimensions connues : on attend la fin de l'image.
+        WidgetsBinding.instance.addPostFrameCallback((_) => _fit());
+      },
+      // Itinéraire du serveur (`routePolyline`) ; à défaut, trait droit entre les deux points.
+      polylines: {
+        if (line.isNotEmpty) ...{
+          Polyline(polylineId: const PolylineId('route-halo'), points: line, width: 8, color: Colors.white, zIndex: 1),
+          Polyline(polylineId: const PolylineId('route'), points: line, width: 4, color: c.ink, zIndex: 2),
+        },
+      },
+      markers: {
+        if (here != null) ?marker('here', _ll(here), _hereDot, z: 1),
+        if (a != null) ?marker('pickup', _ll(a), _pin(c, dropoff: false), z: 2),
+        if (b != null) ?marker('dropoff', _ll(b), _pin(c, dropoff: true), z: 2),
+        if (truckAt != null) ?marker('truck', truckAt, _truck(c), z: 3),
+      },
     );
   }
 }
@@ -191,8 +318,8 @@ class PlacePickerScreen extends StatefulWidget {
   State<PlacePickerScreen> createState() => _PlacePickerScreenState();
 }
 
-class _PlacePickerScreenState extends State<PlacePickerScreen> {
-  final _controller = MapController();
+class _PlacePickerScreenState extends State<PlacePickerScreen> with _MarkerIcons {
+  GoogleMapController? _controller;
   final _search = TextEditingController();
   late Place _place;
   bool _resolving = false;
@@ -201,19 +328,25 @@ class _PlacePickerScreenState extends State<PlacePickerScreen> {
   int _request = 0;
   bool _init = false;
 
+  /// Centre courant de la carte, sous l'épingle.
+  LatLng? _center;
+
+  /// Vrai pendant un déplacement lancé par l'app (et non par le doigt) : son arrêt ne relance pas la recherche du nom.
+  bool _moving = false;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_init) return;
     _init = true;
-    _place = widget.initial ?? context.store.here ?? Mock.cotonou;
+    _place = widget.initial ?? context.store.here ?? kDefaultMapCenter;
   }
 
   @override
   void dispose() {
     _idle?.cancel();
     _search.dispose();
-    _controller.dispose();
+    _controller?.dispose();
     super.dispose();
   }
 
@@ -225,18 +358,35 @@ class _PlacePickerScreenState extends State<PlacePickerScreen> {
       _place = place;
       _resolving = false;
     });
-    if (hasLiveMap) _whenShown(() => _controller.move(_ll(place), 16));
+    final controller = _controller;
+    if (!hasLiveMap || controller == null) return;
+    _moving = true;
+    _whenShown(() => controller.animateCamera(CameraUpdate.newLatLngZoom(_ll(place), 16)));
   }
 
-  /// La carte bouge sous le doigt : on attend qu'elle s'arrête, puis on cherche le nom du lieu sous l'épingle.
-  void _onMoved(MapCamera camera, bool byGesture) {
-    if (!byGesture) return;
+  /// Profil sous lequel interroger le serveur (adresses : chargeur ou transporteur).
+  ApiProfile get _profile => context.store.role == Role.chargeur ? ApiProfile.shipper : ApiProfile.carrier;
+
+  /// La carte bouge : sous le doigt, le nom affiché n'est plus le bon.
+  void _onMove(CameraPosition camera) {
+    _center = camera.target;
+    if (_moving) return;
     _idle?.cancel();
     if (!_resolving) setState(() => _resolving = true);
-    final center = camera.center;
+  }
+
+  /// La carte s'arrête : on attend un instant, puis on cherche le nom du lieu sous l'épingle.
+  void _onIdle() {
+    final center = _center;
+    if (_moving || center == null) {
+      _moving = false;
+      return;
+    }
+    _idle?.cancel();
+    final store = context.store, profile = _profile;
     _idle = Timer(const Duration(milliseconds: 450), () async {
       final request = ++_request;
-      final place = await describePlace(center.latitude, center.longitude);
+      final place = await describePlace(center.latitude, center.longitude, api: store.api, profile: profile);
       // Une réponse arrivée après un nouveau déplacement est ignorée.
       if (!mounted || request != _request) return;
       setState(() {
@@ -253,19 +403,19 @@ class _PlacePickerScreenState extends State<PlacePickerScreen> {
     final saved = context.store.addresses.where((a) => a.label.toLowerCase().contains(query.trim().toLowerCase())).firstOrNull;
     if (saved != null) return _goTo(Place(saved.label, saved.place.detail, saved.place.lat, saved.place.lng));
     setState(() => _searching = true);
-    final found = await searchPlace(query);
+    final found = await searchPlace(query, api: context.store.api, profile: _profile);
     if (!mounted) return;
     setState(() => _searching = false);
     found == null ? toast(context, 'Adresse introuvable. Déplace la carte pour placer l’épingle.') : _goTo(found);
   }
 
   Future<void> _myPosition() async {
-    final store = context.store;
+    final store = context.store, profile = _profile;
     final (_, here) = await locate();
     if (!mounted) return;
     if (here == null) return toast(context, 'Position introuvable pour l’instant.');
     store.update(() => store.here = here);
-    final named = await describePlace(here.lat, here.lng);
+    final named = await describePlace(here.lat, here.lng, api: store.api, profile: profile);
     if (mounted) _goTo(named);
   }
 
@@ -274,6 +424,7 @@ class _PlacePickerScreenState extends State<PlacePickerScreen> {
     final c = context.c;
     final store = context.store;
     final here = store.here;
+    final hereMarker = here == null ? null : marker('here', _ll(here), _hereDot);
     // Hauteur de la feuille du bas : l'épingle vise le centre de la partie de carte visible au-dessus.
     const sheet = 230.0;
     return Scaffold(
@@ -283,13 +434,15 @@ class _PlacePickerScreenState extends State<PlacePickerScreen> {
           Positioned.fill(
             bottom: hasLiveMap ? sheet - kRadius : 0,
             child: hasLiveMap
-                ? FlutterMap(
-                    mapController: _controller,
-                    options: MapOptions(initialCenter: _ll(_place), initialZoom: 15, backgroundColor: c.fillSoft, interactionOptions: _noRotation, onPositionChanged: _onMoved),
-                    children: [
-                      ..._base(context, attributionInset: kRadius + 6),
-                      if (here != null) MarkerLayer(markers: [Marker(point: _ll(here), width: 18, height: 18, child: _hereDot)]),
-                    ],
+                ? _googleMap(
+                    initial: CameraPosition(target: _ll(_place), zoom: 15),
+                    // Le logo Google reste visible au-dessus de l'arrondi de la feuille du bas ; la marge
+                    // est symétrique pour que le centre de la carte reste sous l'épingle.
+                    padding: const EdgeInsets.symmetric(vertical: kRadius),
+                    markers: {?hereMarker},
+                    onCreated: (controller) => _controller = controller,
+                    onMove: _onMove,
+                    onIdle: _onIdle,
                   )
                 : const MapView(showCarrier: false),
           ),

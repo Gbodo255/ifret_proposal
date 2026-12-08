@@ -4,21 +4,19 @@ import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
 
 import '../api/dto.dart' show LatLng, LocationPoint;
-import '../data/models.dart';
 import 'device.dart';
 
 // Position du camion envoyée au serveur pendant la conduite, au premier plan seulement (V1).
-
-/// Position rendue pendant les tests automatiques, qui n'ont pas de GPS.
-@visibleForTesting
-Place testPosition = Mock.cotonou;
 
 StreamSubscription<Position>? _feed;
 Position? _last;
 
 /// Dernière position connue de l'appareil, pour `driver:location`. Nulle sans autorisation ni signal.
 Future<LocationPoint?> devicePosition() async {
-  if (inTest) return LocationPoint(testPosition.lat, testPosition.lng, DateTime.now());
+  if (inTest) {
+    final p = testPositionForDevice;
+    return p == null ? null : LocationPoint(p.lat, p.lng, DateTime.now());
+  }
   try {
     final permission = await Geolocator.checkPermission();
     if (permission == LocationPermission.denied || permission == LocationPermission.deniedForever) return null;
@@ -40,7 +38,10 @@ void stopPositionFeed() {
 
 /// Position précise du moment, pour « Je suis arrivé ». Nulle si le GPS ne répond pas.
 Future<LatLng?> currentLatLng() async {
-  if (inTest) return LatLng(testPosition.lat, testPosition.lng);
+  if (inTest) {
+    final p = testPositionForDevice;
+    return p == null ? null : LatLng(p.lat, p.lng);
+  }
   try {
     final p = await Geolocator.getCurrentPosition(locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 10)));
     return LatLng(p.latitude, p.longitude);

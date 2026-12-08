@@ -1,8 +1,7 @@
 part of 'store.dart';
 
-// Commun aux deux rôles, mode serveur (lot 4 et suite) : messagerie (assistance et chat de
+// Commun aux deux rôles (lot 4 et suite) : messagerie (assistance et chat de
 // mission), notifications et push (jeton FCM, ouverture au toucher), signalements, documents légaux.
-// En démonstration, la messagerie reste celle de [AppStore.conversations] et les signalements sont simulés.
 
 /// Heure d'un message ou d'une notification : « 14:05 » le jour même, sinon « 9 nov. ».
 String shortTime(DateTime d, [DateTime? now]) {
@@ -103,7 +102,7 @@ class ChatTarget {
 
 /// Conversations, notifications et signalements venus du serveur.
 class CommsState {
-  /// Conversations du compte (mode serveur).
+  /// Conversations du compte.
   final threads = <ChatThread>[];
   ChatThread? thread(String? id) => threads.where((t) => t.id == id).firstOrNull;
   bool conversationsLoaded = false;
@@ -121,7 +120,7 @@ class CommsState {
   final reports = <ReportDto>[];
   bool reportsLoaded = false;
 
-  /// Notifications push de l'appareil ; nul en démonstration et en test (sauf faux push injecté).
+  /// Notifications push de l'appareil ; nul sans Firebase et en test (sauf faux push injecté).
   PushService? push;
 
   /// Jeton envoyé au serveur pour ce compte, à retirer à la déconnexion.
@@ -162,7 +161,7 @@ extension StoreComms on AppStore {
   // ───────────── Messagerie ─────────────
 
   /// Messages non lus, toutes conversations confondues (badge de l'onglet Messages).
-  int get unreadMessages => live ? comms.threads.fold(0, (sum, t) => sum + t.unread) : conversations.fold(0, (sum, c) => sum + c.unread);
+  int get unreadMessages => comms.threads.fold(0, (sum, t) => sum + t.unread);
 
   /// Conversations du serveur, la plus récente d'abord.
   List<ChatThread> get chatThreads => [...comms.threads]..sort((a, b) => (b.lastAt ?? b.info.createdAt).compareTo(a.lastAt ?? a.info.createdAt));
@@ -191,7 +190,6 @@ extension StoreComms on AppStore {
       };
 
   Future<void> loadConversations() async {
-    if (!live) return;
     final items = await _api.conversations();
     update(() {
       final known = {for (final t in comms.threads) t.id: t};
@@ -222,13 +220,11 @@ extension StoreComms on AppStore {
 
   /// Ouvre la conversation avec l'assistance ILT et rend son identifiant.
   Future<String> openSupportConversation() async {
-    if (!live) return role == Role.chargeur ? 'ilt' : 'ilt-t';
     return _keep(await _api.openSupportConversation()).id;
   }
 
   /// Ouvre le chat d'une course et rend son identifiant. 409 CONFLICT avant l'acceptation.
   Future<String> openMissionConversation(String missionId) async {
-    if (!live) return role == Role.chargeur ? 'rodrigue' : 'koffi';
     final known = comms.threads.where((t) => t.info.missionId == missionId).firstOrNull;
     if (known != null) return known.id;
     return _keep(await _api.openMissionConversation(missionId)).id;
@@ -237,7 +233,7 @@ extension StoreComms on AppStore {
   /// Charge les derniers messages, ou ([older]) la page d'avant.
   Future<void> loadMessages(String conversationId, {bool older = false}) async {
     final t = comms.thread(conversationId);
-    if (!live || t == null) return;
+    if (t == null) return;
     if (older && (!t.hasOlder || t.loadingOlder)) return;
     if (older) update(() => t.loadingOlder = true);
     try {
@@ -265,7 +261,7 @@ extension StoreComms on AppStore {
   /// Marque la conversation lue, ici et sur le serveur.
   Future<void> readConversation(String conversationId) async {
     final t = comms.thread(conversationId);
-    if (!live || t == null) return;
+    if (t == null) return;
     if (t.unread > 0) update(() => t.unread = 0);
     comms._selfReads.update(conversationId, (n) => n + 1, ifAbsent: () => 1);
     try {
@@ -278,7 +274,7 @@ extension StoreComms on AppStore {
   /// Envoie un texte. Le message s'affiche tout de suite, en attente de la confirmation.
   Future<void> sendChatText(String conversationId, String text) => _sendChat(conversationId, body: text.trim());
 
-  /// Envoie une photo ([path] : fichier choisi, ou `demo`), déposée avec CHAT_PHOTO.
+  /// Envoie une photo ([path] : fichier choisi), déposée avec CHAT_PHOTO.
   Future<void> sendChatPhoto(String conversationId, String path) => _sendChat(conversationId, photoPath: path);
 
   Future<void> _sendChat(String conversationId, {String? body, String? photoPath}) async {
@@ -306,9 +302,9 @@ extension StoreComms on AppStore {
     }
   }
 
-  /// Contenu d'une photo choisie. `demo` (photo d'exemple, tests) n'a pas de fichier.
+  /// Contenu d'une photo choisie. [kPhotoWithoutFile] (tests, sans appareil photo) : image minimale.
   Future<(List<int>, String)> _photoBytes(String path) async {
-    if (path == 'demo') return (const [0xFF, 0xD8, 0xFF, 0xD9], 'image/jpeg');
+    if (path == kPhotoWithoutFile) return (const [0xFF, 0xD8, 0xFF, 0xD9], 'image/jpeg');
     final bytes = await XFile(path).readAsBytes();
     return (bytes, path.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg');
   }
@@ -376,7 +372,6 @@ extension StoreComms on AppStore {
   /// Le réglage « Notifications de l'application » change : le jeton est envoyé ou retiré.
   Future<void> setPushEnabled(bool enabled) async {
     update(() => settings['push'] = enabled);
-    if (!live) return;
     if (enabled) {
       await _registerPush();
     } else {
@@ -387,7 +382,7 @@ extension StoreComms on AppStore {
   /// Après la connexion : autorisation, jeton envoyé au serveur, écoute des notifications.
   Future<void> _registerPush() async {
     final push = comms.push;
-    if (push == null || !live || settings['push'] != true || !_api.client.signedIn) return;
+    if (push == null || settings['push'] != true || !_api.client.signedIn) return;
     _listenPush(push);
     if (comms.pushToken == null) {
       if (!await push.requestPermission()) return;
@@ -426,7 +421,7 @@ extension StoreComms on AppStore {
     if (comms._pushSubscriptions.isNotEmpty) return;
     comms._pushSubscriptions.addAll([
       push.onTokenRefresh.listen((token) {
-        if (live && _api.client.signedIn && settings['push'] == true) {
+        if (_api.client.signedIn && settings['push'] == true) {
           final old = comms.pushToken;
           _sendPushToken(token).then((_) {
             if (old != null && old != token) _api.removeDevice(old).catchError((Object _) {});
@@ -434,14 +429,14 @@ extension StoreComms on AppStore {
         }
       }),
       push.onForeground.listen((m) {
-        if (!live || !_api.client.signedIn) return;
+        if (!_api.client.signedIn) return;
         // Les données ont changé côté serveur : on recharge ce que la notification annonce.
         loadNotifications().catchError((Object _) {});
         if (m.event.startsWith('chat.') || m.event.startsWith('support.')) loadConversations().catchError((Object _) {});
         if (settings['push'] == true) comms.onForegroundPush?.call(m);
       }),
       push.onOpened.listen((m) {
-        if (live && _api.client.signedIn) comms.onOpenPush?.call(m);
+        if (_api.client.signedIn) comms.onOpenPush?.call(m);
       }),
     ]);
   }
@@ -458,7 +453,6 @@ extension StoreComms on AppStore {
   ApiProfile _profile(Role r) => r == Role.chargeur ? ApiProfile.shipper : ApiProfile.carrier;
 
   Future<void> loadReports(Role r) async {
-    if (!live) return;
     final page = await _api.reports(_profile(r));
     update(() {
       comms.reports
@@ -469,9 +463,7 @@ extension StoreComms on AppStore {
   }
 
   /// Envoie un signalement : photos déposées avec REPORT_PHOTO (4 au plus), position facultative.
-  /// En démonstration, rend nul.
-  Future<ReportDto?> sendReport(Role r, {required String category, required String description, List<String> photos = const [], LatLng? location}) async {
-    if (!live) return null;
+  Future<ReportDto> sendReport(Role r, {required String category, required String description, List<String> photos = const [], LatLng? location}) async {
     final keys = <String>[];
     for (final path in photos.take(4)) {
       final (bytes, mime) = await _photoBytes(path);

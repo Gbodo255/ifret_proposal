@@ -1,6 +1,6 @@
 part of 'store.dart';
 
-// Transporteur, mode serveur (lots 5, 6, 8 et 9) : disponibilité, envoi des positions, offres,
+// Transporteur (lots 5, 6, 8 et 9) : disponibilité, envoi des positions, offres,
 // étapes de mission (photos, ajustements, QR du solde, code de livraison), annulation, notation
 // du chargeur, gains, relevé et retraits.
 
@@ -171,7 +171,6 @@ extension StoreCarrier on AppStore {
 
   /// Motif NO_VEHICLE (dossier tout juste approuvé) : le transporteur prend son véhicule validé.
   Future<void> loadAvailability() async {
-    if (!live) return;
     var a = await _api.availability();
     if (a.reasons.contains('NO_VEHICLE')) {
       try {
@@ -188,7 +187,6 @@ extension StoreCarrier on AppStore {
   ///
   /// Motif NO_VEHICLE seul : le transporteur prend d'abord son véhicule validé, puis réessaie.
   Future<void> setOnline(bool on) async {
-    if (!live) return update(() => online = on);
     try {
       AvailabilityDto a;
       try {
@@ -218,12 +216,11 @@ extension StoreCarrier on AppStore {
   // ───────────── Positions ─────────────
 
   /// Envoie la position toutes les [kLocationInterval] tant que l'app est au premier plan
-  /// et que le transporteur est en ligne ou en mission. Sans effet en démonstration.
+  /// et que le transporteur est en ligne ou en mission.
   ///
   /// Chaque appel doit être suivi d'un [stopTracking] : le suivi ne s'arrête qu'au dernier, si bien
   /// qu'une coque qui remplace l'autre (retour à l'accueil) ne le coupe pas.
   void startTracking(PositionSource source) {
-    if (!live) return;
     _d._position = source;
     _d._trackers++;
     _syncTracking();
@@ -243,7 +240,7 @@ extension StoreCarrier on AppStore {
   }
 
   void _syncTracking() {
-    final run = live && _d._trackers > 0 && !_d._paused;
+    final run = _d._trackers > 0 && !_d._paused;
     if (run) {
       _d._ticker ??= Timer.periodic(kLocationInterval, (_) => reportPosition());
     } else {
@@ -255,7 +252,7 @@ extension StoreCarrier on AppStore {
   /// Un envoi : par le temps réel, ou mis de côté pour `POST /driver/locations` s'il est coupé.
   Future<void> reportPosition() async {
     final source = _d._position;
-    if (!live || source == null || !_d.online || _d._ticking) return;
+    if (source == null || !_d.online || _d._ticking) return;
     _d._ticking = true;
     try {
       final point = await source();
@@ -307,7 +304,6 @@ extension StoreCarrier on AppStore {
   // ───────────── Offres ─────────────
 
   Future<void> loadOffers() async {
-    if (!live) return;
     final list = await _api.dispatches();
     update(() => _d.offers
       ..clear()
@@ -379,7 +375,6 @@ extension StoreCarrier on AppStore {
 
   /// Listes à venir, en cours et terminées ; la mission en cours est rechargée en détail.
   Future<void> loadMissions() async {
-    if (!live) return;
     final current = await _api.driverMissions(DriverMissionScope.current);
     final upcoming = await _api.driverMissions(DriverMissionScope.upcoming);
     final done = await _api.driverMissions(DriverMissionScope.done);
@@ -436,8 +431,8 @@ extension StoreCarrier on AppStore {
   }
 
   Future<String> _uploadMissionPhoto(String path) async {
-    // `demo` : photo d'exemple sans fichier (tests automatiques, qui n'ont pas d'appareil photo).
-    final bytes = path == 'demo' ? const [0xFF, 0xD8, 0xFF, 0xD9] : await XFile(path).readAsBytes();
+    // Photo sans fichier (tests automatiques, qui n'ont pas d'appareil photo) : image minimale.
+    final bytes = path == kPhotoWithoutFile ? const [0xFF, 0xD8, 0xFF, 0xD9] : await XFile(path).readAsBytes();
     return _api.uploadFile(FilePurpose.missionPhoto, bytes, path.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg');
   }
 
@@ -482,7 +477,6 @@ extension StoreCarrier on AppStore {
 
   /// Note du chargeur après la livraison.
   Future<void> rateShipper(String missionId, int score, {List<String> reasons = const [], String? comment}) async {
-    if (!live) return update(() => shipperRating = score);
     await _api.rateShipper(missionId, RatingRequest(score, reasons: reasons, comment: comment));
     update(() {
       shipperRating = score;
@@ -499,7 +493,6 @@ extension StoreCarrier on AppStore {
 
   /// Gains de la période (par défaut : les 7 derniers jours, par jour) et solde retirable.
   Future<void> loadEarnings({DateTime? from, DateTime? to, String groupBy = 'day'}) async {
-    if (!live) return;
     final now = DateTime.now();
     final start = from ?? DateTime(now.year, now.month, now.day).subtract(const Duration(days: 6));
     final balance = await _api.carrierBalance(from: start, to: to, groupBy: groupBy);
@@ -507,7 +500,6 @@ extension StoreCarrier on AppStore {
   }
 
   Future<void> loadLedger() async {
-    if (!live) return;
     final page = await _api.ledger(perPage: 50);
     update(() => _d.ledger
       ..clear()
@@ -515,7 +507,6 @@ extension StoreCarrier on AppStore {
   }
 
   Future<void> loadPayouts() async {
-    if (!live) return;
     final page = await _api.payouts();
     update(() => _d.payouts
       ..clear()

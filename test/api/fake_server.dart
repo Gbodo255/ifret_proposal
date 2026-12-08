@@ -22,6 +22,13 @@ Map<String, Object?> fakeMe({required String profile, String? carrierStatus, Str
       'driver': null,
     };
 
+/// Lieux connus du faux serveur pour `geo/search`.
+const fakeGeoPlaces = [
+  {'name': 'Marché Dantokpa', 'detail': 'Cotonou, Littoral', 'lat': 6.3703, 'lng': 2.4339},
+  {'name': 'Port autonome de Cotonou', 'detail': 'Cotonou, Littoral', 'lat': 6.3487, 'lng': 2.4313},
+  {'name': 'Marché Arzèkè', 'detail': 'Parakou, Borgou', 'lat': 9.3400, 'lng': 2.6300},
+];
+
 /// Réponse d'erreur au format du serveur, à rendre depuis un [FakeHandler].
 class FakeError {
   const FakeError(this.status, this.code, {this.details});
@@ -105,7 +112,7 @@ class FakeServer {
           'enabledOperators': ['MTN', 'MOOV', 'CELTIIS'],
           'paymentFeeRate': 0.015,
           'verificationTargetHours': 48,
-          'supportPhone': null,
+          'supportPhone': '+2290121000000',
         });
     on('GET', 'catalog/goods-categories', (r, m) => [
           {'id': 'g-mat', 'code': 'MATERIALS', 'status': 'ALLOWED'},
@@ -120,6 +127,16 @@ class FakeServer {
     on('GET', 'addresses', (r, m) => [
           {'id': 'a1', 'label': 'Entrepôt Akpakpa', 'kind': 'PICKUP', 'address': 'Rue 1204, Cotonou', 'location': {'lat': 6.36, 'lng': 2.45}, 'contactName': null, 'isDefault': true},
         ]);
+    // Adresses : quelques lieux fixes de Cotonou ; « introuvable » ne donne rien, la mer (lat < 6.3) non plus.
+    on('GET', 'geo/search', (r, m) {
+      final q = (r.url.queryParameters['q'] ?? '').toLowerCase();
+      return [for (final p in fakeGeoPlaces) if (q.isNotEmpty && '${p['name']} ${p['detail']}'.toLowerCase().contains(q)) p].take(5).toList();
+    });
+    on('GET', 'geo/reverse', (r, m) {
+      final lat = double.parse(r.url.queryParameters['lat']!), lng = double.parse(r.url.queryParameters['lng']!);
+      if (lat < 6.3) return const FakeError(404, 'NOT_FOUND');
+      return {'name': 'Rue 1204', 'detail': 'Akpakpa, Cotonou', 'lat': lat, 'lng': lng};
+    });
     on('GET', 'carrier/profile', (r, m) => {'status': carrierStatus, 'teamCode': null, 'payoutAccount': null, 'verificationTargetHours': 48, 'latestVerification': null});
     on('GET', 'carrier/vehicles', (r, m) => [
           {'id': 'v1', 'category': {'code': 'VAN'}, 'plateNumber': 'AB1234RB', 'payloadKg': 1500, 'status': 'DRAFT'},

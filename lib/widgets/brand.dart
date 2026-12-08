@@ -88,9 +88,8 @@ class Avatar extends StatelessWidget {
   }
 }
 
-/// Carte de démonstration : tracé, marqueurs et position du camion.
-/// En production, le fond vient du SDK cartographique ; seuls le tracé et
-/// les marqueurs suivent le design system.
+/// Carte dessinée sans fond : tracé, marqueurs et position du camion. Remplace la vraie carte
+/// quand ses images ne peuvent pas se charger (tests automatiques, sans réseau).
 class MapView extends StatelessWidget {
   const MapView({super.key, this.progress = .45, this.showCarrier = true});
   final double progress;

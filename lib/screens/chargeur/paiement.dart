@@ -15,7 +15,7 @@ import '../../widgets/layout.dart';
 import '../../widgets/ui.dart';
 import 'home.dart';
 
-// Paiements du chargeur en mode serveur : un seul module pour l'acompte, le solde et le reste dû.
+// Paiements du chargeur : un seul module pour l'acompte, le solde et le reste dû.
 // Le chargeur choisit l'opérateur et le numéro à débiter ; le serveur ouvre le paiement et, avec
 // FedaPay, envoie lui-même la demande sur ce téléphone. En secours (KKiaPay), il rend un widget
 // que l'app ouvre. Seul le serveur dit si le paiement a réussi (`payment:status`, ou
@@ -436,11 +436,11 @@ class _SoldeCodeScreenState extends State<SoldeCodeScreen> with PayerHolder {
   @override
   void initState() {
     super.initState();
-    // Mode serveur : la course à payer est chargée par son identifiant si elle n'est pas connue.
+    // La course à payer est chargée par son identifiant si elle n'est pas connue.
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final store = context.store;
       final ref = widget.courseRef;
-      if (!mounted || !store.live || store.courseExact(ref) != null) return;
+      if (!mounted || store.courseExact(ref) != null) return;
       if (ref == null) return setState(() => _loadError = 'Aucune course à payer.');
       try {
         await store.loadCourse(ref);
@@ -454,7 +454,7 @@ class _SoldeCodeScreenState extends State<SoldeCodeScreen> with PayerHolder {
   Widget build(BuildContext context) {
     final store = context.store;
     // Jamais le repli de course() pour un paiement : la course exacte, ou rien.
-    final course = store.live ? store.courseExact(widget.courseRef) : store.course(widget.courseRef);
+    final course = store.courseExact(widget.courseRef);
     if (course == null) {
       return Screen(
         top: const TopBar('Code du transporteur'),

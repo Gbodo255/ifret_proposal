@@ -20,26 +20,36 @@ For help getting started with Flutter development, view the
 [online documentation](https://docs.flutter.dev/), which offers tutorials,
 samples, guidance on mobile development, and a full API reference.
 
-## Brancher l'app sur le serveur (ifret_backend_v2)
+## Environnements et lancement
 
-Par défaut, l'app fonctionne avec ses données de démonstration, gardées en mémoire. Pour la brancher sur le serveur :
+L'app parle toujours au serveur (`ifret_backend_v2`) : elle n'a pas de mode démonstration. Ses réglages sont lus à la compilation depuis le fichier `.env` (jamais commité), copié depuis le modèle commenté `.env.example` :
 
 ```sh
-# 1. Lancer le backend local (dans ifret_backend_v2, avec Docker Desktop)
-docker compose up -d && docker compose --profile app up -d
-
-# 2. Lancer l'app sur l'émulateur Android
-flutter run --dart-define=DATA_SOURCE=api \
-  --dart-define=API_BASE_URL=http://10.0.2.2:3000 \
-  --dart-define=UPLOAD_HOST=10.0.2.2:9000
+cp .env.example .env          # une fois ; ENV=local par défaut
+flutter run --dart-define-from-file=.env
 ```
 
-| Variable (`--dart-define`) | Rôle |
+Sous VS Code, les configurations « IFRET (debug) » et « IFRET (profile) » de `.vscode/launch.json` passent déjà `--dart-define-from-file=.env`.
+
+**Changer d'environnement** : modifier la ligne `ENV` de `.env`, puis relancer l'app (un hot reload ne suffit pas, les valeurs sont fixées à la compilation).
+
+| Variable (`.env`) | Rôle |
 |---|---|
-| `DATA_SOURCE=api` | Branche l'app sur le serveur (`demo` par défaut). |
-| `API_BASE_URL` | Racine du serveur, sans `/api/v1`. Valeurs : `http://10.0.2.2:3000` sur l'émulateur Android, `http://localhost:3000` sur le simulateur iOS ou en web, `http://<IP du PC>:3000` sur un vrai téléphone. |
-| `UPLOAD_HOST` | Développement local seulement. Remplace l'hôte des liens d'envoi de fichiers, signés pour `minio:9000` ou `localhost:9000` : par exemple `10.0.2.2:9000` ou `<IP du PC>:9000`. |
-| `FAKE_PHONE_AUTH=true` | Pour un serveur local sans compte de service Firebase : tout code à 6 chiffres passe. Sans cette variable, le code est envoyé et vérifié par Firebase Phone Auth (voir plus bas). |
+| `ENV` | `local` (`http://10.0.2.2:3000`, serveur du PC vu depuis l'émulateur Android), `staging` (`https://api-staging.i-fret.com`) ou `prod` (`https://api.i-fret.com`). Une autre valeur arrête l'app au lancement avec un message clair. |
+| `API_BASE_URL` | Facultatif. Adresse imposée, sans `/api/v1`, qui remplace celle de `ENV` : `http://<IP du PC>:3000` sur un vrai téléphone, `http://localhost:3000` sur le simulateur iOS ou en web. |
+| `UPLOAD_HOST` | Local seulement, facultatif. Remplace l'hôte des liens d'envoi de fichiers, signés pour `minio:9000` ou `localhost:9000` : par exemple `10.0.2.2:9000` ou `<IP du PC>:9000`. |
+| `GOOGLE_MAPS_API_KEY` | Clé Google Maps côté client, lue par les builds natifs. Restreinte à « Maps SDK for Android » (paquet `com.ilt.ifret` + empreinte SHA-1) et « Maps SDK for iOS ». |
+
+Pas dans `.env` : la configuration Firebase est dans `lib/firebase_options.dart` (générée par `flutterfire configure`, identifiants publics, commitée), et les clés FedaPay et KKiaPay restent sur le serveur.
+
+Serveur local, avec Docker Desktop :
+
+```sh
+# dans ifret_backend_v2
+docker compose up -d && docker compose --profile app up -d
+```
+
+Puis, dans `.env` : `ENV=local` et, pour les envois de fichiers depuis l'émulateur, `UPLOAD_HOST=10.0.2.2:9000`.
 
 Tout passe désormais par le serveur :
 
@@ -47,8 +57,6 @@ Tout passe désormais par le serveur :
 - **Chargeur** : adresses, devis (avec code promo), commande, acompte et solde par Mobile Money (voir « Paiements » plus bas ; solde à distance ou avec le code du transporteur), suivi en direct, ajustements, annulation (avec aperçu de la retenue), reste dû, notation, reçus PDF, réclamations.
 - **Transporteur** : dossier (véhicule, pièces, compte de versement, envoi à ILT, suivi de la vérification), passage en ligne (le véhicule validé lui est attribué automatiquement), envoi des positions, offres en direct, étapes de mission (photos, ajustements, QR du solde, code de livraison), notation, gains, relevé et retraits.
 - **Commun** : temps réel (Socket.IO), chat de mission et assistance, notifications et push (Firebase Cloud Messaging), signalements avec photos, textes légaux.
-
-Le mode démonstration (sans `DATA_SOURCE=api`) est inchangé.
 
 ### Paiements
 
@@ -81,7 +89,7 @@ Dans la console Firebase :
 - **Android** : ajouter les empreintes SHA-1 et SHA-256 de l'app `com.ilt.ifret`. Celles du poste : `cd android && ./gradlew signingReport`. Celles de la Play Console (signature de l'app et clé d'importation) une fois la clé réinitialisée. Sans elles, Firebase refuse l'envoi du SMS.
 - **iOS** : envoyer la clé APNs (Paramètres du projet → Cloud Messaging), et ajouter dans `ios/Runner/Info.plist` le schéma d'URL « ID d'application encodé » (`app-1-…-ios-…`, affiché dans les paramètres de l'app iOS) pour la vérification reCAPTCHA de secours.
 
-Côté serveur (`ifret_backend_v2/.env`, jamais commité) : `FIREBASE_PROJECT_ID=ifret-39a7b`, `FIREBASE_CLIENT_EMAIL` et `FIREBASE_PRIVATE_KEY`, tirés d'une clé de compte de service (Paramètres du projet → Comptes de service → Générer une clé privée). Sans eux, le serveur local n'accepte que les jetons simulés (`FAKE_PHONE_AUTH=true` dans l'app).
+Côté serveur (`ifret_backend_v2/.env`, jamais commité) : `FIREBASE_PROJECT_ID=ifret-39a7b`, `FIREBASE_CLIENT_EMAIL` et `FIREBASE_PRIVATE_KEY`, tirés d'une clé de compte de service (Paramètres du projet → Comptes de service → Générer une clé privée). Sans eux, le serveur ne peut pas vérifier les jetons Firebase : l'inscription et le mot de passe oublié échouent. Pour développer sans vrais SMS, utiliser les numéros de test Firebase (par exemple +229 01 62 60 13 09, code 142536).
 
 ## Tests contre le serveur réel
 

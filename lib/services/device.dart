@@ -3,12 +3,12 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../api/backend.dart' show ApiProfile, Backend;
 import '../data/models.dart';
 
 // Tout ce qui touche à l'appareil : position, adresses, téléphone, photos, réseau.
@@ -17,7 +17,15 @@ import '../data/models.dart';
 /// Vrai pendant `flutter test`.
 final inTest = !kIsWeb && Platform.environment.containsKey('FLUTTER_TEST');
 
-/// La carte OpenStreetMap charge ses images par le réseau : les tests dessinent le fond de démonstration à la place.
+/// Position rendue pendant les tests automatiques, qui n'ont pas de GPS ; nulle par défaut
+/// (aucune position connue). Les tests la fixent eux-mêmes.
+@visibleForTesting
+Place? testPosition;
+
+/// Position des tests (voir [testPosition]), lue par le suivi du camion.
+Place? get testPositionForDevice => testPosition;
+
+/// La carte charge ses images par le réseau : les tests dessinent un fond neutre à la place.
 bool hasLiveMap = !inTest;
 
 // ───────────── Position ─────────────
@@ -27,7 +35,7 @@ enum LocationStatus { granted, serviceOff, denied, deniedForever }
 /// État de la localisation et, si elle est autorisée, position de l'appareil.
 /// Avec [ask], demande l'autorisation si elle n'a pas encore été donnée.
 Future<(LocationStatus, Place?)> locate({bool ask = false}) async {
-  if (inTest) return (LocationStatus.granted, Mock.cotonou);
+  if (inTest) return (LocationStatus.granted, testPosition);
   try {
     if (!await Geolocator.isLocationServiceEnabled()) return (LocationStatus.serviceOff, null);
     var permission = await Geolocator.checkPermission();
@@ -56,30 +64,29 @@ Future<void> openLocationSettings(LocationStatus status) async {
 
 String _coords(double lat, double lng) => '${lat.toStringAsFixed(4)}, ${lng.toStringAsFixed(4)}';
 
-/// Nom du lieu à ces coordonnées. Sans réseau, renvoie les coordonnées.
-Future<Place> describePlace(double lat, double lng) async {
+/// Nom du lieu à ces coordonnées, demandé au serveur ([api]) sous le profil [profile].
+/// Sans serveur, sans réseau ou si rien n'est trouvé, renvoie les coordonnées.
+Future<Place> describePlace(double lat, double lng, {Backend? api, ApiProfile profile = ApiProfile.shipper}) async {
   final fallback = Place('Lieu choisi', _coords(lat, lng), lat, lng);
-  if (inTest || kIsWeb) return fallback;
+  if (api == null) return fallback;
   try {
-    final marks = await Geocoding().placemarkFromCoordinates(lat, lng).timeout(const Duration(seconds: 6));
-    if (marks.isEmpty) return fallback;
-    final m = marks.first;
-    bool useful(String? s) => s != null && s.trim().isNotEmpty && !s.contains('+');
-    final name = [m.name, m.thoroughfare, m.subLocality].where(useful).firstOrNull ?? m.locality ?? fallback.name;
-    final detail = {m.subLocality, m.locality}.where(useful).where((s) => s != name).join(', ');
-    return Place(name, detail.isEmpty ? (m.administrativeArea ?? '') : detail, lat, lng);
+    final found = await api.geoReverse(lat, lng, profile: profile).timeout(const Duration(seconds: 6));
+    if (found == null || found.name.trim().isEmpty) return fallback;
+    // On garde les coordonnées demandées : c'est là que l'épingle a été posée.
+    return Place(found.name, found.detail, lat, lng);
   } catch (_) {
     return fallback;
   }
 }
 
-/// Cherche une adresse saisie au clavier, au Bénin d'abord. Nul si rien n'est trouvé.
-Future<Place?> searchPlace(String query) async {
-  if (inTest || kIsWeb || query.trim().isEmpty) return null;
+/// Cherche une adresse saisie au clavier, au Bénin (le serveur restreint la recherche). Nul si rien n'est trouvé.
+Future<Place?> searchPlace(String query, {Backend? api, ApiProfile profile = ApiProfile.shipper}) async {
+  if (api == null || query.trim().isEmpty) return null;
   try {
-    final found = await Geocoding().locationFromAddress('${query.trim()}, Bénin').timeout(const Duration(seconds: 6));
+    final found = await api.geoSearch(query.trim(), profile: profile).timeout(const Duration(seconds: 6));
     if (found.isEmpty) return null;
-    return await describePlace(found.first.latitude, found.first.longitude);
+    final f = found.first;
+    return Place(f.name, f.detail, f.lat, f.lng);
   } catch (_) {
     return null;
   }
@@ -117,7 +124,7 @@ Future<void> openNavigation(BuildContext context, Place to, String app) async {
 
 /// Propose l'appareil photo ou la galerie, et renvoie le chemin de l'image choisie.
 Future<String?> pickPhoto(BuildContext context) async {
-  if (inTest) return 'demo';
+  if (inTest) return kPhotoWithoutFile;
   final messenger = ScaffoldMessenger.of(context);
   final source = await showModalBottomSheet<ImageSource>(
     context: context,
@@ -143,9 +150,9 @@ Future<String?> pickPhoto(BuildContext context) async {
   }
 }
 
-/// Image d'une photo prise ou choisie. `demo` désigne une photo d'exemple sans fichier.
+/// Image d'une photo prise ou choisie. [kPhotoWithoutFile] : photo sans fichier local, montrée par une icône.
 Widget photoImage(String path, {BoxFit fit = BoxFit.cover}) {
-  if (path == 'demo') return const Center(child: Icon(LucideIcons.image, color: Color(0xFF6B655A)));
+  if (path == kPhotoWithoutFile) return const Center(child: Icon(LucideIcons.image, color: Color(0xFF6B655A)));
   return kIsWeb ? Image.network(path, fit: fit) : Image.file(File(path), fit: fit, cacheWidth: 400);
 }
 

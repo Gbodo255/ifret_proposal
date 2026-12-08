@@ -16,9 +16,8 @@ import '../../widgets/ui.dart';
 import '../chat_entry.dart';
 import 'paiement.dart';
 
-// Vie d'une course en mode serveur : suivi en direct, solde, reçus PDF, annulation avec aperçu,
-// ajustements, réclamation. Les écrans de démonstration (course.dart) délèguent ici quand
-// l'app parle au serveur.
+// Vie d'une course : suivi en direct, solde, reçus PDF, annulation avec aperçu, ajustements,
+// réclamation.
 
 /// Étape d'une course, en clair.
 String missionStatusLabel(MissionStatus s) => switch (s) {
@@ -39,7 +38,7 @@ String missionStatusLabel(MissionStatus s) => switch (s) {
       MissionStatus.unknown => '',
     };
 
-/// Libellé d'une course : statut du serveur s'il est connu, sinon celui de la démonstration.
+/// Libellé d'une course : statut exact du serveur s'il est connu, sinon l'étape affichée.
 String courseLabel(Course c) => c.serverStatus == null ? c.status.label : missionStatusLabel(c.serverStatus!);
 
 /// Écran où suivre une course, selon son statut du serveur.

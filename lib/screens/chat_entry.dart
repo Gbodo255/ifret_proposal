@@ -8,7 +8,7 @@ import '../widgets/extras.dart';
 
 // Points d'entrée de la messagerie pour les autres écrans (course du chargeur, mission du
 // transporteur, aide, notifications, push) : ils ouvrent la bonne conversation sans connaître
-// le serveur. En démonstration, ils ouvrent les conversations d'exemple.
+// le serveur.
 
 /// Ouvre le chat de la course [missionId] (le crée au besoin), puis l'écran de conversation.
 /// Avant qu'un transporteur accepte, le serveur refuse (409) : un message l'explique.

@@ -182,7 +182,7 @@ class MapSheetScreen extends StatelessWidget {
   /// Avancement du transporteur sur le trajet. Nul : pas de camion sur la carte.
   final double? progress;
 
-  /// Itinéraire routier et position réelle du camion (mode serveur), voir [IfMap].
+  /// Itinéraire routier et position réelle du camion, voir [IfMap].
   final List<Place> route;
   final Place? truck;
 

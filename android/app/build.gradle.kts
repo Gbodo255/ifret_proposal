@@ -7,6 +7,28 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// Clé Google Maps lue dans le `.env` à la racine du projet (ignoré par git, voir docs/google-maps.md).
+// Fichier ou clé absents : la compilation continue, mais la carte restera vide.
+fun dotEnv(name: String): String {
+    val env = file("../../.env")
+    if (!env.exists()) return ""
+    return env.readLines()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && !it.startsWith("#") && it.contains('=') }
+        .map { it.removePrefix("export ").substringBefore('=').trim() to it.substringAfter('=').trim() }
+        .lastOrNull { it.first == name }
+        ?.second
+        ?.substringBefore(" #")
+        ?.trim()
+        ?.removeSurrounding("\"")
+        ?.removeSurrounding("'")
+        ?: ""
+}
+
+val googleMapsApiKey = dotEnv("GOOGLE_MAPS_API_KEY").also {
+    if (it.isEmpty()) logger.warn("GOOGLE_MAPS_API_KEY absente de .env : la carte Google ne s'affichera pas.")
+}
+
 android {
     namespace = "com.ilt.ifret"
     compileSdk = flutter.compileSdkVersion
@@ -30,6 +52,7 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["googleMapsApiKey"] = googleMapsApiKey
     }
 
     buildTypes {

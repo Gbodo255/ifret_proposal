@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'api/backend.dart';
-import 'api/config.dart';
 import 'api/phone_auth.dart';
 import 'api/realtime.dart';
 import 'data/store.dart';
@@ -23,7 +22,6 @@ import 'screens/splash.dart';
 import 'screens/transporteur/home.dart';
 import 'screens/transporteur/home_live.dart';
 import 'screens/transporteur/inscription.dart';
-import 'screens/transporteur/mission.dart';
 import 'screens/transporteur/mission_live.dart';
 import 'services/device.dart';
 import 'services/push.dart';
@@ -33,7 +31,7 @@ import 'widgets/extras.dart';
 class IfretApp extends StatefulWidget {
   const IfretApp({super.key, this.backend, this.phoneAuth, this.realtime, this.push});
 
-  /// Serveur à utiliser ; par défaut celui de `DATA_SOURCE=api`, sinon la démonstration.
+  /// Serveur à utiliser ; par défaut celui de l'environnement choisi dans `.env` (voir `ApiConfig`).
   final Backend? backend;
 
   /// Vérification du numéro ; par défaut Firebase (voir [PhoneAuth.fromConfig]).
@@ -42,8 +40,7 @@ class IfretApp extends StatefulWidget {
   /// Temps réel ; par défaut Socket.IO vers le serveur, sauf en test (aucune connexion réseau).
   final Realtime? realtime;
 
-  /// Notifications push ; par défaut Firebase en mode serveur sur téléphone, aucune en
-  /// démonstration et en test.
+  /// Notifications push ; par défaut Firebase sur téléphone, aucune sans Firebase et en test.
   final PushService? push;
 
   @override
@@ -52,8 +49,8 @@ class IfretApp extends StatefulWidget {
 
 class _IfretAppState extends State<IfretApp> {
   late final _store = () {
-    final api = widget.backend ?? (ApiConfig.enabled ? Backend.fromConfig() : null);
-    return AppStore(api: api, phoneAuth: widget.phoneAuth, realtime: widget.realtime ?? (api == null || inTest ? null : SocketRealtime(api.client)));
+    final api = widget.backend ?? Backend.fromConfig();
+    return AppStore(api: api, phoneAuth: widget.phoneAuth, realtime: widget.realtime ?? (inTest ? null : SocketRealtime(api.client)));
   }();
   final _net = NetMonitor();
   final _navigator = GlobalKey<NavigatorState>();
@@ -66,7 +63,7 @@ class _IfretAppState extends State<IfretApp> {
     // Session expirée ou révoquée : retour au choix du compte.
     _store.onSignedOut = () => _navigator.currentState?.pushNamedAndRemoveUntil(R.compte, (_) => false);
     _store.comms
-      ..push = widget.push ?? (_store.live && !inTest && PhoneAuth.firebaseReady ? FirebasePush() : null)
+      ..push = widget.push ?? (!inTest && PhoneAuth.firebaseReady ? FirebasePush() : null)
       ..onForegroundPush = _banner
       ..onOpenPush = _openPush;
   }
@@ -140,7 +137,7 @@ class _IfretAppState extends State<IfretApp> {
             R.infos: (context) => InfosScreen(context.arg<Role>() ?? context.store.role),
             R.comptes: (context) => ComptesScreen(context.arg<Role>() ?? context.store.role),
             R.codeApp: (_) => const CodeAppScreen(),
-            R.chat: (context) => ChatScreen(conversationId: context.arg<String>()),
+            R.chat: (context) => ChatScreen(conversationId: context.arg<String>() ?? ''),
 
             R.c: (context) => ChargeurShell(initialTab: context.arg<int>() ?? 0),
             R.cTrajet: (_) => const TrajetScreen(),
@@ -150,12 +147,11 @@ class _IfretAppState extends State<IfretApp> {
             R.cRecap: (_) => const RecapScreen(),
             R.cPaiement: (_) => const PaiementScreen(),
             R.cRecherche: (context) => RechercheScreen(courseRef: context.arg<String>()),
-            R.cSuivi: (context) => SuiviScreen(courseRef: context.arg<String>()),
-            R.cChat: (_) => const ChatScreen(conversationId: 'rodrigue'),
-            R.cSolde: (context) => SoldeScreen(courseRef: context.arg<String>()),
-            R.cNotation: (context) => NotationScreen(Role.chargeur, courseRef: context.arg<String>()),
-            R.cRecu: (context) => RecuScreen(courseRef: context.arg<String>()),
-            R.cAnnulation: (context) => AnnulationScreen(courseRef: context.arg<String>()),
+            R.cSuivi: (context) => LiveSuiviScreen(courseRef: context.arg<String>()),
+            R.cSolde: (context) => LiveSoldeScreen(courseRef: context.arg<String>()),
+            R.cNotation: (context) => NotationScreen(courseRef: context.arg<String>()),
+            R.cRecu: (context) => LiveRecuScreen(courseRef: context.arg<String>()),
+            R.cAnnulation: (context) => LiveAnnulationScreen(courseRef: context.arg<String>()),
             R.cAdresses: (_) => const AdressesScreen(),
             R.cAdresse: (context) => AdresseScreen(address: context.arg<SavedAddress>()),
             R.cSignalement: (_) => const SignalementScreen(Role.chargeur),
@@ -182,11 +178,11 @@ class _IfretAppState extends State<IfretApp> {
             R.tDossier: (context) => TDossierScreen(editing: context.arg<bool>() ?? false),
             R.tAttente: (_) => const TAttenteScreen(),
             R.t: (context) => TransporteurShell(initialTab: context.arg<int>() ?? 0),
-            R.tMission: (context) => TMissionScreen(dispatchId: context.arg<String>()),
-            R.tChargement: (_) => const TChargementScreen(),
-            R.tArrivee: (_) => const TArriveeScreen(),
-            R.tLivraison: (_) => const TLivraisonScreen(),
-            R.tNotation: (context) => context.store.live ? TNotationLiveScreen(missionId: context.arg<String>()) : const NotationScreen(Role.transporteur),
+            R.tMission: (context) => LiveMissionScreen(dispatchId: context.arg<String>()),
+            R.tChargement: (_) => const LiveLoadingScreen(),
+            R.tArrivee: (_) => const LiveArrivalScreen(),
+            R.tLivraison: (_) => const LiveDeliveryScreen(),
+            R.tNotation: (context) => TNotationLiveScreen(missionId: context.arg<String>()),
             R.tSignalement: (_) => const SignalementScreen(Role.transporteur),
             R.tSignalements: (_) => const SignalementsScreen(Role.transporteur),
             R.legal: (_) => const LegalScreen(),
