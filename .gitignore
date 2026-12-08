@@ -49,3 +49,4 @@ app.*.map.json
 
 # APK remis a la main
 /*.apk
+ios/Flutter/Keys.xcconfig

@@ -166,6 +166,22 @@ class Backend {
 
   Future<void> deleteAddress(String id) => client.delete('addresses/$id', profile: _shipper);
 
+  // ───────────── Adresses : recherche et nom d'un lieu ─────────────
+
+  /// Lieux du Bénin correspondant au texte saisi (5 au plus), du plus pertinent au moins pertinent.
+  Future<List<GeoPlaceDto>> geoSearch(String q, {ApiProfile profile = _shipper}) async =>
+      asList(await client.get('geo/search', profile: profile, query: {'q': q}), GeoPlaceDto.fromJson);
+
+  /// Nom du lieu à ces coordonnées ; nul si le serveur ne trouve rien (404).
+  Future<GeoPlaceDto?> geoReverse(double lat, double lng, {ApiProfile profile = _shipper}) async {
+    try {
+      return GeoPlaceDto.fromJson(await client.get('geo/reverse', profile: profile, query: {'lat': '$lat', 'lng': '$lng'}) as Json);
+    } on ApiException catch (e) {
+      if (e.status == 404) return null;
+      rethrow;
+    }
+  }
+
   Future<QuoteDto> quote({
     required LatLng pickup,
     required LatLng dropoff,

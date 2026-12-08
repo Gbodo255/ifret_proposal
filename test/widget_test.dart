@@ -5,10 +5,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ifret/app.dart';
 import 'package:ifret/data/store.dart';
-import 'package:flutter_map/flutter_map.dart';
 import 'package:ifret/routes.dart';
 import 'package:ifret/services/device.dart';
 import 'package:ifret/widgets/brand.dart';
+import 'package:ifret/widgets/map.dart' show mapKey;
 
 /// Toutes les routes, pour vérifier que chaque écran se construit sans débordement.
 const _routes = [
@@ -113,7 +113,8 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(const IfretApp());
-    await _wait(tester, 4800);
+    // Animation de 4,6 s, puis changement d'écran : on laisse une marge.
+    await _wait(tester, 5600);
     expect(find.text('Passer'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
@@ -217,12 +218,12 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('carte OpenStreetMap : affichage, recadrage et choix d’un lieu', (tester) async {
-    // Seul test qui affiche la vraie carte ; ses images ne se chargent pas hors ligne, la carte reste grise.
+  testWidgets('carte Google : affichage, recadrage et choix d’un lieu', (tester) async {
+    // Seul test qui passe par la vraie carte ; sans vue native en test, elle laisse un fond à sa place.
     hasLiveMap = true;
     addTearDown(() => hasLiveMap = false);
     await _open(tester, R.cTrajet);
-    expect(find.byType(FlutterMap), findsOneWidget);
+    expect(find.byKey(mapKey), findsOneWidget);
 
     // Changer la livraison recadre la carte sur le nouveau trajet.
     await _tap(tester, 'Boutique Dantokpa');
