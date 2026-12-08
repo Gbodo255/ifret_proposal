@@ -8,6 +8,7 @@ export 'dto/common.dart';
 export 'dto/comms.dart';
 export 'dto/driving.dart';
 export 'dto/finance.dart';
+export 'dto/geo.dart';
 export 'dto/missions.dart';
 export 'dto/payments.dart';
 export 'dto/realtime.dart';
