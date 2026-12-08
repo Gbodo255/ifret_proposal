@@ -10,7 +10,7 @@ abstract final class ApiConfig {
   static bool get enabled => dataSource == 'api';
 
   /// Racine du serveur, sans `/api/v1`. L'émulateur Android joint la machine hôte par 10.0.2.2.
-  static const baseUrl = String.fromEnvironment('API_BASE_URL', defaultValue: 'http://10.0.2.2:3000');
+  static const baseUrl = String.fromEnvironment('API_BASE_URL', defaultValue: 'https://api-staging.i-fret.com');
 
   /// Développement local seulement : hôte qui remplace celui des liens d'envoi de fichiers.
   /// Le serveur signe ses liens pour `minio:9000`, nom joignable depuis Docker mais pas depuis
