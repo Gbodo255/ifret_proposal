@@ -91,25 +91,11 @@ Dans la console Firebase :
 
 Côté serveur (`ifret_backend_v2/.env`, jamais commité) : `FIREBASE_PROJECT_ID=ifret-39a7b`, `FIREBASE_CLIENT_EMAIL` et `FIREBASE_PRIVATE_KEY`, tirés d'une clé de compte de service (Paramètres du projet → Comptes de service → Générer une clé privée). Sans eux, le serveur ne peut pas vérifier les jetons Firebase : l'inscription et le mot de passe oublié échouent. Pour développer sans vrais SMS, utiliser les numéros de test Firebase (par exemple +229 01 62 60 13 09, code 142536).
 
-## Tests contre le serveur réel
+## Tests
 
-Ces tests sont sautés par défaut. Il faut d'abord lancer l'API et le worker de `ifret_backend_v2` en local, avec le faux Firebase et la fausse passerelle FedaPay, c'est-à-dire sans clés dans `.env`.
+`flutter test` exécute les tests automatiques avec des doublures. Le fichier
+`test/api/backend_live_test.dart` est un ancien parcours désactivé : il attend des fournisseurs
+simulés au lancement, que le backend n'accepte plus. Il ne valide donc pas la version actuelle.
 
-Pour que le parcours du transporteur fasse approuver son dossier, il faut un membre de l'équipe dont le TOTP est connu. Le script suivant le crée et affiche les variables à ajouter à la commande :
-
-```sh
-(cd ../ifret_backend_v2 && node --env-file=.env ../ifret_proposal/test/api/live_admin.mjs)
-# --dart-define=ADMIN_EMAIL=… --dart-define=ADMIN_PASSWORD=… --dart-define=ADMIN_TOTP_SECRET=…
-
-flutter test test/api/backend_live_test.dart --dart-define=API_LIVE=true \
-  --dart-define=API_BASE_URL=http://localhost:3000 --dart-define=UPLOAD_HOST=localhost:9000 \
-  <variables ADMIN_* affichées par le script>
-```
-
-Les parcours couverts :
-
-- **Chargeur** : inscription, connexion, adresse, devis et mot de passe oublié. Puis commande (`PENDING_DEPOSIT`), liste et détail, acompte par FedaPay (paiement `PROCESSING` sans widget, frais ajoutés par le serveur ; la même clé d'idempotence rend le même paiement), aperçu et annulation gratuite. Le `mission:status` est reçu par le socket.
-- **Transporteur** : dossier complet et envoyé. Avec les variables `ADMIN_*` : approbation, passage en ligne, position, offres, retour hors ligne, gains, relevé et retraits.
-- **Messagerie** : assistance, signalement avec photo, notifications, conditions.
-
-La fausse passerelle FedaPay garde le paiement en cours, comme un payeur qui n'a pas encore validé : le parcours s'arrête donc à l'envoi de la demande d'acompte. Le parcours complet se teste à la main, sur téléphone.
+Pour vérifier Firebase, Maps, les paiements FedaPay sandbox et les parcours complets avec le
+serveur local, suivre [le guide de test sur téléphone](docs/test-telephone.md).

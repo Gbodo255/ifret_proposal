@@ -2,7 +2,9 @@
 
 Ce document décrit le parcours complet d'une course sur de vrais téléphones, avec le serveur local (`ifret_backend_v2`), le vrai Firebase (SMS et push) et FedaPay en mode sandbox. KKiaPay reste possible en secours (section 7).
 
-Le parcours automatique (`test/api/backend_live_test.dart`, voir le README) se lance avant. Il vérifie le contrat HTTP. Ce test manuel vérifie le reste : les écrans, la demande de paiement reçue sur le téléphone, la carte, les photos, le QR et les notifications push.
+Les tests automatiques (`flutter test`) utilisent des doublures ; ils ne remplacent pas ce parcours
+manuel avec les services configurés. En sandbox FedaPay, aucun paiement réel ni demande de paiement
+sur téléphone n'est effectué.
 
 ## 1. Ce qu'il faut
 
@@ -32,6 +34,9 @@ FEDAPAY_SECRET_KEY=sk_sandbox_…
 FEDAPAY_WEBHOOK_SECRET=wh_sandbox_…
 FEDAPAY_ENV=sandbox
 
+# Google Maps côté serveur : Routes API et Geocoding API
+GOOGLE_MAPS_SERVER_KEY=…
+
 # KKiaPay sandbox, facultatif : secours (réglage payments.gateway = KKIAPAY)
 KKIAPAY_PUBLIC_KEY=…
 KKIAPAY_PRIVATE_KEY=…
@@ -39,11 +44,9 @@ KKIAPAY_SECRET=…
 KKIAPAY_SANDBOX=true
 ```
 
-Ces clés changent le comportement du serveur :
-
-- Avec les clés Firebase, le serveur vérifie les vrais jetons Firebase, refuse les jetons simulés `fake-phone:…` et envoie de vrais push.
-- Sans la clé FedaPay, le serveur garde sa fausse passerelle FedaPay : la demande « part », mais aucun téléphone ne la reçoit et le paiement reste en cours.
-- Sans les clés KKiaPay, le secours KKiaPay reste simulé ; il ne sert que si le réglage `payments.gateway` vaut `KKIAPAY`.
+Firebase, Google Maps et FedaPay sont obligatoires pour démarrer l'API et le worker ; il n'y a pas
+de fournisseur simulé à l'exécution. KKiaPay est facultatif et indisponible si ses clés manquent.
+Vérifier également la configuration du stockage et de l'e-mail dans le modèle `.env.example`.
 
 ### Lancement
 
@@ -62,7 +65,10 @@ Si le téléphone n'arrive pas à joindre le PC, vérifier le pare-feu du PC : l
 
 ### Webhook FedaPay
 
-Avec FedaPay, le serveur crée la transaction et envoie lui-même la demande de paiement sur le téléphone du payeur. FedaPay prévient ensuite le serveur par un webhook signé (en-tête `X-FEDAPAY-SIGNATURE`) ; le serveur relit toujours la transaction chez FedaPay avant d'écrire quoi que ce soit.
+Avec FedaPay, le serveur crée la transaction. En mode réel, la demande est envoyée au téléphone du
+payeur ; en sandbox, les numéros de test ne reçoivent pas de demande. FedaPay prévient ensuite le
+serveur par un webhook signé (en-tête `X-FEDAPAY-SIGNATURE`) ; le serveur relit toujours la
+transaction chez FedaPay avant d'écrire quoi que ce soit.
 
 FedaPay ne peut pas appeler `localhost`. Pour recevoir le webhook, exposer le port 3000 par un tunnel HTTPS public (cloudflared ou ngrok), puis déclarer `https://<tunnel>/api/v1/webhooks/payments/fedapay` dans le tableau de bord FedaPay (*Développeurs → Webhooks*). Recopier le secret affiché dans `FEDAPAY_WEBHOOK_SECRET`, puis relancer l'API.
 
@@ -99,17 +105,17 @@ Les réglages se modifient dans `/parametres` du back-office (API : `/admin/sett
 
 Brancher le téléphone en USB, avec le débogage USB activé.
 
+Dans le `.env` de l'application, renseigner `ENV=local`, `API_BASE_URL=http://IP_PC:3000`,
+`UPLOAD_HOST=IP_PC:9000` et la clé client `GOOGLE_MAPS_API_KEY`.
+
 ```sh
 flutter devices
-flutter run -d <téléphone> \
-  --dart-define=DATA_SOURCE=api \
-  --dart-define=API_BASE_URL=http://IP_PC:3000 \
-  --dart-define=UPLOAD_HOST=IP_PC:9000
+flutter run -d <téléphone> --dart-define-from-file=.env
 ```
 
 - `API_BASE_URL` : racine du serveur, sans `/api/v1`.
 - `UPLOAD_HOST` : hôte qui remplace celui des liens d'envoi de fichiers. Avec `R2_ENDPOINT=http://IP_PC:9000`, il est redondant mais sans risque. Il devient indispensable si le serveur signe ses liens pour `minio:9000` ou `localhost:9000`.
-- Ne **pas** passer `FAKE_PHONE_AUTH` : le code est vérifié par le vrai Firebase.
+- Le code est vérifié par Firebase ; utiliser les numéros de test configurés dans sa console.
 - Sur Android 13 et plus, accepter les notifications au premier lancement.
 
 ## 4. Parcours complet

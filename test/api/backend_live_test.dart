@@ -1,6 +1,7 @@
-// Parcours réels contre un serveur local (ifret_backend_v2 : API et worker lancés, faux Firebase
-// et fausse passerelle FedaPay, c'est-à-dire sans FIREBASE_* ni FEDAPAY_SECRET_KEY dans le .env
-// du backend). Sautés par défaut. Pour les lancer :
+// Ancien parcours contre un serveur local utilisant de faux fournisseurs au démarrage.
+// Il est sauté par défaut et n'est pas compatible avec le backend actuel, qui exige les
+// fournisseurs réels. Voir docs/test-telephone.md pour les tests manuels en sandbox.
+// Ancienne commande :
 //   flutter test test/api/backend_live_test.dart --dart-define=API_LIVE=true \
 //     --dart-define=API_BASE_URL=http://localhost:3000 --dart-define=UPLOAD_HOST=localhost:9000
 // La fausse passerelle FedaPay garde le paiement en PROCESSING, comme un payeur qui n'a pas encore
