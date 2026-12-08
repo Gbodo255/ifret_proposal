@@ -9,6 +9,7 @@ import 'package:ifret/api/realtime.dart';
 import 'package:ifret/data/store.dart';
 
 import 'fake_server.dart';
+import '../support/fakes.dart';
 
 const _now = '2026-12-01T10:00:00.000Z';
 

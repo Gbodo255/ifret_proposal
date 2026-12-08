@@ -17,7 +17,15 @@ import '../data/models.dart';
 /// Vrai pendant `flutter test`.
 final inTest = !kIsWeb && Platform.environment.containsKey('FLUTTER_TEST');
 
-/// La carte OpenStreetMap charge ses images par le réseau : les tests dessinent le fond de démonstration à la place.
+/// Position rendue pendant les tests automatiques, qui n'ont pas de GPS ; nulle par défaut
+/// (aucune position connue). Les tests la fixent eux-mêmes.
+@visibleForTesting
+Place? testPosition;
+
+/// Position des tests (voir [testPosition]), lue par le suivi du camion.
+Place? get testPositionForDevice => testPosition;
+
+/// La carte charge ses images par le réseau : les tests dessinent un fond neutre à la place.
 bool hasLiveMap = !inTest;
 
 // ───────────── Position ─────────────
@@ -27,7 +35,7 @@ enum LocationStatus { granted, serviceOff, denied, deniedForever }
 /// État de la localisation et, si elle est autorisée, position de l'appareil.
 /// Avec [ask], demande l'autorisation si elle n'a pas encore été donnée.
 Future<(LocationStatus, Place?)> locate({bool ask = false}) async {
-  if (inTest) return (LocationStatus.granted, Mock.cotonou);
+  if (inTest) return (LocationStatus.granted, testPosition);
   try {
     if (!await Geolocator.isLocationServiceEnabled()) return (LocationStatus.serviceOff, null);
     var permission = await Geolocator.checkPermission();
@@ -116,7 +124,7 @@ Future<void> openNavigation(BuildContext context, Place to, String app) async {
 
 /// Propose l'appareil photo ou la galerie, et renvoie le chemin de l'image choisie.
 Future<String?> pickPhoto(BuildContext context) async {
-  if (inTest) return 'demo';
+  if (inTest) return kPhotoWithoutFile;
   final messenger = ScaffoldMessenger.of(context);
   final source = await showModalBottomSheet<ImageSource>(
     context: context,
@@ -142,9 +150,9 @@ Future<String?> pickPhoto(BuildContext context) async {
   }
 }
 
-/// Image d'une photo prise ou choisie. `demo` désigne une photo d'exemple sans fichier.
+/// Image d'une photo prise ou choisie. [kPhotoWithoutFile] : photo sans fichier local, montrée par une icône.
 Widget photoImage(String path, {BoxFit fit = BoxFit.cover}) {
-  if (path == 'demo') return const Center(child: Icon(LucideIcons.image, color: Color(0xFF6B655A)));
+  if (path == kPhotoWithoutFile) return const Center(child: Icon(LucideIcons.image, color: Color(0xFF6B655A)));
   return kIsWeb ? Image.network(path, fit: fit) : Image.file(File(path), fit: fit, cacheWidth: 400);
 }
 

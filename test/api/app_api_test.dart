@@ -52,7 +52,6 @@ void main() {
   testWidgets('chargeur : mauvais mot de passe signalé, puis compte chargé depuis le serveur', (tester) async {
     final server = FakeServer(profile: 'SHIPPER');
     final store = await _openLogin(tester, server);
-    expect(store.live, isTrue);
     expect(store.addresses, isEmpty, reason: 'aucune donnée de démonstration ne doit apparaître comme à soi');
 
     await _login(tester, 'faux-mot');

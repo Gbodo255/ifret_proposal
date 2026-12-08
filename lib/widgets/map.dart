@@ -217,7 +217,7 @@ const _hereDot = _Disc(size: 18, fill: Color(0xFF1D5FC2), border: Colors.white, 
 // ───────────── Carte du trajet ─────────────
 
 /// Carte du trajet : chargement, livraison, tracé et position du transporteur.
-/// Google Maps dans l'application ; fond de démonstration quand [hasLiveMap] est faux.
+/// Google Maps dans l'application ; fond neutre (tests) quand [hasLiveMap] est faux.
 class IfMap extends StatefulWidget {
   const IfMap({super.key, this.pickup, this.dropoff, this.progress, this.route = const [], this.truck});
   final Place? pickup;
@@ -283,7 +283,7 @@ class _IfMapState extends State<IfMap> with _MarkerIcons {
     final c = context.c;
     final here = context.store.here;
     return _googleMap(
-      initial: CameraPosition(target: _ll(a ?? b ?? here ?? Mock.cotonou), zoom: 14),
+      initial: CameraPosition(target: _ll(a ?? b ?? here ?? kDefaultMapCenter), zoom: 14),
       padding: _padding,
       onCreated: (controller) {
         _controller = controller;
@@ -339,7 +339,7 @@ class _PlacePickerScreenState extends State<PlacePickerScreen> with _MarkerIcons
     super.didChangeDependencies();
     if (_init) return;
     _init = true;
-    _place = widget.initial ?? context.store.here ?? Mock.cotonou;
+    _place = widget.initial ?? context.store.here ?? kDefaultMapCenter;
   }
 
   @override

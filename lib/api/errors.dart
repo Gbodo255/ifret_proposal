@@ -22,6 +22,7 @@ class ApiException implements Exception {
         'SMS_INVALID_PHONE' => 'Ce numéro n’est pas valide.',
         'SMS_TOO_MANY' => 'Trop de codes demandés pour ce numéro. Réessaie plus tard.',
         'SMS_FAILED' => 'Le code n’a pas pu être envoyé. Réessaie dans un instant.',
+        'SMS_UNAVAILABLE' => 'La vérification par SMS n’est pas disponible sur cet appareil. Mets l’application à jour ou contacte l’assistance ILT.',
         'PASSWORD_TOO_WEAK' => 'Le mot de passe doit compter au moins 8 caractères.',
         'LEGAL_ACCEPTANCE_REQUIRED' => 'Accepte les conditions d’utilisation pour continuer.',
         'RATE_LIMITED' => _retryLater,

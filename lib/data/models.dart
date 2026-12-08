@@ -6,14 +6,18 @@ import '../api/dto.dart' show AvailableMissionDto, DriverMissionDto, DriverMissi
 
 enum Role { chargeur, transporteur }
 
+/// Chemin d'une photo sans fichier local : photo déjà sur le serveur (dossier du transporteur),
+/// ou photo des tests automatiques, qui n'ont pas d'appareil photo.
+const kPhotoWithoutFile = 'sans-fichier';
+
 /// Les quatre catégories de véhicules illustrées dans la maquette.
 enum Vehicle {
-  tricycle('Tricycle', 'Tricycle', 'Petits colis, courtes distances', 'assets/images/vehicule_tricycle.jpg', 90, 500, 'TRICYCLE'),
-  van('Camionnette', 'Camionnette', 'Cartons, sacs · jusqu’à 1,5 t', 'assets/images/vehicule_camionnette.jpg', 150, 1500, 'VAN'),
-  truck('Camion', 'Camion 10 t bâché', 'Palettes, matériaux · jusqu’à 10 t', 'assets/images/vehicule_camion.jpg', 240, 10000, 'TRUCK_10T'),
-  semi('Semi', 'Semi-remorque', 'Gros volumes · jusqu’à 30 t', 'assets/images/vehicule_semi.jpg', 380, 30000, 'SEMI_TRAILER');
+  tricycle('Tricycle', 'Tricycle', 'Petits colis, courtes distances', 'assets/images/vehicule_tricycle.jpg', 500, 'TRICYCLE'),
+  van('Camionnette', 'Camionnette', 'Cartons, sacs · jusqu’à 1,5 t', 'assets/images/vehicule_camionnette.jpg', 1500, 'VAN'),
+  truck('Camion', 'Camion 10 t bâché', 'Palettes, matériaux · jusqu’à 10 t', 'assets/images/vehicule_camion.jpg', 10000, 'TRUCK_10T'),
+  semi('Semi', 'Semi-remorque', 'Gros volumes · jusqu’à 30 t', 'assets/images/vehicule_semi.jpg', 30000, 'SEMI_TRAILER');
 
-  const Vehicle(this.short, this.name, this.capacity, this.asset, this.ratePerKm, this.maxKg, this.code);
+  const Vehicle(this.short, this.name, this.capacity, this.asset, this.maxKg, this.code);
 
   /// Code de la catégorie dans le catalogue du serveur.
   final String code;
@@ -22,9 +26,6 @@ enum Vehicle {
   final String name;
   final String capacity;
   final String asset;
-
-  /// Tarif de démonstration, en FCFA par kilomètre.
-  final int ratePerKm;
   final int maxKg;
 
   /// Plus petit véhicule capable de porter ce poids.
@@ -60,7 +61,7 @@ enum AddressKind { pickup, dropoff }
 class SavedAddress {
   SavedAddress(this.label, this.place, this.kind, {this.contact = '', this.isDefault = false, this.id});
 
-  /// Identifiant côté serveur ; nul en démonstration.
+  /// Identifiant côté serveur.
   String? id;
   String label;
   Place place;
@@ -83,7 +84,7 @@ class Profile {
 class MoneyAccount {
   MoneyAccount(this.operator, this.phone, {this.isDefault = false, this.id});
 
-  /// Identifiant côté serveur ; nul en démonstration.
+  /// Identifiant côté serveur ; nul pour le compte proposé par défaut (numéro du profil).
   String? id;
   String operator;
   String phone;
@@ -107,8 +108,10 @@ const goodsCodes = {'Alimentaire': 'FOOD', 'Matériaux': 'MATERIALS', 'Électrom
 
 /// Demande en cours de saisie.
 class Draft {
-  Draft({Place? pickup, this.dropoff}) : pickup = pickup ?? Mock.port;
-  Place pickup;
+  Draft({this.pickup, this.dropoff});
+
+  /// Lieux de chargement et de livraison ; nuls tant qu'ils ne sont pas choisis.
+  Place? pickup;
   Place? dropoff;
   String category = 'Matériaux';
   bool byWeight = true;
@@ -121,19 +124,23 @@ class Draft {
 
   /// Nul : départ dès qu'un transporteur accepte.
   DateTime? scheduled;
-  String recipientName = 'Aïcha Bio';
-  String recipientPhone = '0196000034';
+  String recipientName = '';
+  String recipientPhone = '';
   bool handling = true;
 
-  /// Prix calculé par le serveur pour cette demande. Nul en démonstration, ou à recalculer.
+  /// Prix calculé par le serveur pour cette demande. Nul tant qu'il n'est pas (re)calculé.
   QuoteDto? quote;
 
   /// Course déjà créée pour cette demande (en attente de l'acompte) : un nouvel essai la reprend.
   String? missionId;
   String promoCode = '';
 
-  Place get to => dropoff ?? Mock.arzeke;
-  int get km => quote != null ? math.max(1, (quote!.distanceM / 1000).round()) : pickup.roadKmTo(to);
+  /// Distance : celle du serveur, sinon estimée à vol d'oiseau ; 0 tant qu'un lieu manque.
+  int get km {
+    if (quote != null) return math.max(1, (quote!.distanceM / 1000).round());
+    final (a, b) = (pickup, dropoff);
+    return a == null || b == null ? 0 : a.roadKmTo(b);
+  }
 
   /// Durée de route : celle du serveur, sinon 55 km/h de moyenne.
   String get duration {
@@ -141,10 +148,10 @@ class Draft {
     return minutes < 60 ? '$minutes min' : 'environ ${minutes ~/ 60} h${minutes % 60 >= 30 ? ' 30' : ''}';
   }
 
-  /// Prix de démonstration (distance × tarif du véhicule) quand le serveur n'a pas chiffré la demande.
-  int get price => quote?.totalAmount ?? math.max(3000, (km * vehicle.ratePerKm / 1000).round() * 1000);
-  int get priceMin => quote?.priceMin ?? (price * .8 / 1000).round() * 1000;
-  int get priceMax => quote?.priceMax ?? (price * 1.2 / 1000).round() * 1000;
+  /// Prix du serveur ; 0 tant que la demande n'est pas chiffrée.
+  int get price => quote?.totalAmount ?? 0;
+  int get priceMin => quote?.priceMin ?? price;
+  int get priceMax => quote?.priceMax ?? price;
   int get deposit => quote?.depositAmount ?? price ~/ 2;
   int get discount => quote?.discountAmount ?? 0;
 
@@ -203,9 +210,9 @@ class Course {
     this.adjustment = 0,
     this.carrier = '',
     this.plate = '',
-    this.recipient = 'Aïcha Bio',
+    this.recipient = '',
     this.operator = 'mtn',
-    this.code = '4729',
+    this.code = '',
     this.id,
     this.serverStatus,
     this.quoteId,
@@ -217,18 +224,19 @@ class Course {
   });
 
   /// Course vide, montrée quand il n'y en a aucune (compte neuf) au lieu de planter.
-  factory Course.empty() => Course(ref: '', from: Mock.cotonou, to: Mock.cotonou, date: '', price: 0, vehicle: Vehicle.van, cargo: '');
+  factory Course.empty() => Course(ref: '', from: _nowhere, to: _nowhere, date: '', price: 0, vehicle: Vehicle.van, cargo: '');
+  static const _nowhere = Place('', '', 0, 0);
 
-  /// Identifiant serveur ; nul en démonstration.
+  /// Identifiant serveur ; nul pour [Course.empty].
   final String? id;
 
-  /// Statut exact du serveur ([status] en est la version affichée) ; nul en démonstration.
+  /// Statut exact du serveur ([status] en est la version affichée) ; nul pour [Course.empty].
   MissionStatus? serverStatus;
 
   /// Devis d'origine.
   final String? quoteId;
 
-  /// Acompte fixé par le serveur ; à défaut, la moitié du prix (démonstration).
+  /// Acompte fixé par le serveur ; à défaut, la moitié du prix.
   int? depositAmount;
 
   /// Reste dû après une réclamation : bloque toute nouvelle commande tant qu'il est > 0.
@@ -276,46 +284,16 @@ class Course {
   int get km => distanceM != null ? math.max(1, (distanceM! / 1000).round()) : from.roadKmTo(to);
 }
 
-class ChatLine {
-  const ChatLine(this.text, this.time, {this.me, this.photo});
-  final String text;
-  final String time;
-
-  /// Nul : événement de la course, pas un message.
-  final bool? me;
-  final String? photo;
-}
-
-class Conversation {
-  Conversation(this.id, this.name, this.subtitle, this.lines, {this.verified = true, this.phone = '', this.unread = 0, this.active = false, this.role = Role.chargeur});
-  final String id;
-  final String name;
-  final String subtitle;
-  final List<ChatLine> lines;
-  final bool verified;
-  final String phone;
-  int unread;
-
-  /// Rattachée à une course en cours.
-  final bool active;
-
-  /// Rôle qui voit cette conversation.
-  final Role role;
-  bool typing = false;
-
-  ChatLine? get last => lines.lastWhere((l) => l.me != null, orElse: () => lines.last);
-}
-
 class Notif {
   Notif(this.day, this.icon, this.title, this.text, this.time, this.route, {this.unread = false, this.id, this.args, this.event});
 
-  /// Identifiant côté serveur ; nul en démonstration.
+  /// Identifiant côté serveur.
   final String? id;
 
   /// Argument de [route] (identifiant de la course, onglet de l'accueil…), s'il y en a un.
   final Object? args;
 
-  /// Clé de l'événement côté serveur (`mission.driver_found`…) ; nulle en démonstration.
+  /// Clé de l'événement côté serveur (`mission.driver_found`…).
   final String? event;
   final String day;
   final IconData icon;
@@ -326,11 +304,10 @@ class Notif {
   bool unread;
 }
 
-/// Mission proposée au transporteur, puis suivie jusqu'à la livraison.
-/// En mode serveur, l'étape vient du statut de la [Mission] (`MissionStatus.missionStep`).
+/// Étape d'une mission du transporteur, déduite du statut du serveur (`MissionStatus.missionStep`).
 enum MissionStep { offered, declined, loading, arrived, paid, delivered }
 
-/// Mission du transporteur en mode serveur : offre reçue, puis mission acceptée.
+/// Mission du transporteur : offre reçue, puis mission acceptée.
 class Mission {
   Mission({
     required this.id,
@@ -415,27 +392,8 @@ class Mission {
   String get route => '${from.city} → ${to.city}';
 }
 
-class Payout {
-  const Payout(this.route, this.detail, this.amount, this.state);
-  final String route;
-  final String detail;
-  final int amount;
-  final String state;
-}
-
-/// Lieux de démonstration (Bénin).
-abstract final class Mock {
-  static const port = Place('Port autonome de Cotonou', 'Magasin B, portail 3 · Cotonou', 6.3486, 2.4313);
-  static const arzeke = Place('Marché Arzèkè', 'Parakou', 9.3300, 2.6283);
-  static const akpakpa = Place('Entrepôt Akpakpa', 'Rue 1204, Akpakpa, Cotonou', 6.3622, 2.4551);
-  static const dantokpa = Place('Boutique Dantokpa', 'Marché Dantokpa, allée 7, Cotonou', 6.3705, 2.4330);
-  static const bohicon = Place('Marché de Bohicon', 'Bohicon', 7.1783, 2.0667);
-  static const calavi = Place('Carrefour Kpota', 'Abomey-Calavi', 6.4485, 2.3557);
-  static const seme = Place('Sèmè-Kraké', 'Sèmè', 6.3780, 2.6930);
-  static const portoNovo = Place('Grand marché', 'Porto-Novo', 6.4969, 2.6289);
-  static const ouidah = Place('Gare routière', 'Ouidah', 6.3631, 2.0851);
-  static const cotonou = Place('Cotonou', 'Cotonou', 6.3654, 2.4183);
-}
+/// Centre de la carte quand aucun lieu ni aucune position n'est connu : Cotonou.
+const kDefaultMapCenter = Place('Cotonou', 'Cotonou', 6.3654, 2.4183);
 
 /// Numéro béninois à 10 chiffres, affiché par paires : 01 97 00 00 12.
 String formatPhone(String digits) {

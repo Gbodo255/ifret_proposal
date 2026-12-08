@@ -28,7 +28,7 @@ class GoodsCategoryDto {
 
 /// Réglages de l'app (`GET /config`) dont le mobile se sert : opérateurs actifs et taux des frais de paiement.
 class AppConfigDto {
-  const AppConfigDto({required this.enabledOperators, required this.paymentFeeRate});
+  const AppConfigDto({required this.enabledOperators, required this.paymentFeeRate, this.supportPhone});
 
   /// Clés de `mobileMoney` (mtn, moov, celtiis), dans l'ordre du serveur.
   final List<String> enabledOperators;
@@ -36,9 +36,13 @@ class AppConfigDto {
   /// Taux des frais de paiement que le serveur ajoute au montant (0,015) ; 0 s'il n'en ajoute pas.
   final double paymentFeeRate;
 
+  /// Numéro de l'assistance ILT (format international), s'il est configuré.
+  final String? supportPhone;
+
   factory AppConfigDto.fromJson(Json j) => AppConfigDto(
         enabledOperators: [for (final o in (j['enabledOperators'] as List?) ?? const []) '$o'.toLowerCase()],
         paymentFeeRate: asDoubleOrNull(j['paymentFeeRate']) ?? 0,
+        supportPhone: switch (j['supportPhone']) { final String p when p.trim().isNotEmpty => p.trim(), _ => null },
       );
 }
 

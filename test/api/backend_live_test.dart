@@ -17,9 +17,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:ifret/api/backend.dart';
 import 'package:ifret/api/config.dart';
-import 'package:ifret/api/phone_auth.dart';
 import 'package:ifret/api/realtime.dart';
 import 'package:ifret/data/models.dart' show estimatePaymentFee;
+import '../support/fakes.dart';
 
 const _live = bool.fromEnvironment('API_LIVE');
 const _adminEmail = String.fromEnvironment('ADMIN_EMAIL');

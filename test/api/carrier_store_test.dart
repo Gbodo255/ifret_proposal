@@ -9,6 +9,7 @@ import 'package:ifret/data/store.dart';
 
 import 'carrier_fake.dart';
 import 'fake_server.dart';
+import '../support/fakes.dart';
 
 Future<(AppStore, CarrierBackend, FakeRealtime, FakeServer)> _signedIn({bool eligible = true}) async {
   final server = FakeServer(profile: 'CARRIER', carrierStatus: 'ACTIVE');
@@ -156,14 +157,14 @@ void main() {
     await store.arrivePickup(_atPickup);
     expect(store.driving.current!.status, MissionStatus.atPickup);
 
-    await store.declareAdjustment(AdjustmentType.overweight, 8000, '600 kg de plus', ['demo']);
+    await store.declareAdjustment(AdjustmentType.overweight, 8000, '600 kg de plus', [kPhotoWithoutFile]);
     expect(server.lastBody('POST', 'driver/missions/mi1/adjustments'), {'type': 'OVERWEIGHT', 'amount': 8000, 'note': '600 kg de plus', 'photoKeys': ['missions/photo1.jpg']});
     expect(store.driving.current!.detail!.adjustments.single.status, AdjustmentStatus.pendingShipper);
     await store.withdrawAdjustment(store.driving.current!.detail!.adjustments.single);
     expect(store.driving.current!.detail!.adjustments.single.status, AdjustmentStatus.withdrawn);
 
     await expectLater(store.departMission(), throwsA(isA<ApiException>().having((e) => e.code, 'code', 'PHOTOS_REQUIRED')));
-    await store.addMissionPhotos(PhotoKind.pickup, ['demo', 'demo']);
+    await store.addMissionPhotos(PhotoKind.pickup, [kPhotoWithoutFile, kPhotoWithoutFile]);
     expect(store.driving.current!.detail!.photos.where((p) => p.kind == PhotoKind.pickup), hasLength(2));
     await store.departMission();
     await store.arriveDestination(const LatLng(9.33, 2.6283));
@@ -177,7 +178,7 @@ void main() {
     await _settle();
     expect(store.driving.current!.status, MissionStatus.balancePaid);
 
-    await store.addMissionPhotos(PhotoKind.delivery, ['demo']);
+    await store.addMissionPhotos(PhotoKind.delivery, [kPhotoWithoutFile]);
     await expectLater(store.deliverWithCode('1111'), throwsA(isA<ApiException>().having((e) => attemptsLeftOf(e), 'attemptsLeft', 2)));
     final delivered = await store.deliverWithCode('4821');
     expect(delivered.status, MissionStatus.delivered);

@@ -35,7 +35,6 @@ abstract final class R {
   static const cPaiement = '/chargeur/paiement';
   static const cRecherche = '/chargeur/recherche';
   static const cSuivi = '/chargeur/suivi';
-  static const cChat = '/chargeur/chat';
   static const cSolde = '/chargeur/solde';
   static const cNotation = '/chargeur/notation';
   static const cRecu = '/chargeur/recu';
@@ -47,7 +46,7 @@ abstract final class R {
   static const cNotifications = '/chargeur/notifications';
   static const cAide = '/chargeur/aide';
 
-  // Mode serveur (lots 4 à 11), écrans branchés par les agents chargeur et transversal.
+  // Lots 4 à 11 : suivi, paiements, ajustements, réclamations.
   /// Détail d'une course (argument : identifiant serveur).
   static const cCourse = '/chargeur/course';
   /// Blocage : un montant reste dû sur une course passée (409 OUTSTANDING_BALANCE).
@@ -80,7 +79,7 @@ abstract final class R {
   static const tNotifications = '/transporteur/notifications';
   static const tAide = '/transporteur/aide';
 
-  // Mode serveur (lots 4 à 11), écrans branchés par les agents transporteur et transversal.
+  // Lots 4 à 11 : ajustements, QR du solde, retraits, relevé.
   /// Offres reçues, à accepter ou refuser.
   static const tOffres = '/transporteur/offres';
   /// QR et code court du solde à montrer au chargeur.
@@ -98,7 +97,7 @@ abstract final class R {
   /// Mes signalements et leur suivi.
   static const tSignalements = '/transporteur/signalements';
 
-  // Communs, mode serveur.
+  // Communs.
   /// Conditions d'utilisation et politique de confidentialité en vigueur.
   static const legal = '/documents-legaux';
 }

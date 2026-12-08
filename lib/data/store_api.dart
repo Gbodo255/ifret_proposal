@@ -1,7 +1,6 @@
 part of 'store.dart';
 
-// Ce que l'app demande au serveur (mode `DATA_SOURCE=api`). En démonstration, ces méthodes
-// gardent le comportement en mémoire, pour que les écrans n'aient qu'un seul chemin.
+// Ce que l'app demande au serveur : session, compte, adresses, prix et dossier transporteur.
 
 const _months = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
 
@@ -12,7 +11,7 @@ const expiringDocuments = {'DRIVING_LICENSE', 'INSURANCE', 'TECHNICAL_INSPECTION
 const vehicleDocuments = {'VEHICLE_REGISTRATION', 'INSURANCE', 'TECHNICAL_INSPECTION', 'ANATT_AUTHORIZATION', 'VEHICLE_PHOTO'};
 
 extension AppStoreApi on AppStore {
-  Backend get _api => api!;
+  Backend get _api => api;
 
   String _purpose(Role r) => r == Role.chargeur ? 'PAYMENT' : 'PAYOUT';
 
@@ -32,7 +31,7 @@ extension AppStoreApi on AppStore {
   /// Seule une session refusée par le serveur est effacée : sans réseau ou serveur en panne, elle
   /// est gardée pour le prochain lancement ; un rechargement incomplet n'empêche pas d'entrer.
   Future<String?> restoreSession() async {
-    if (!live || !await _api.client.restore()) return null;
+    if (!await _api.client.restore()) return null;
     try {
       _applyMe(await _api.me());
     } on ApiException catch (e) {
@@ -102,13 +101,11 @@ extension AppStoreApi on AppStore {
 
   /// Suppression définitive du compte, confirmée par le mot de passe.
   Future<void> deleteMyAccount(String password) async {
-    if (!live) return;
     await _api.deleteMe(password);
     update(_clearAccount);
   }
 
   Future<void> signOut() async {
-    if (!live) return;
     await _commsSignOut();
     await _api.logout();
     update(_clearAccount);
@@ -127,7 +124,6 @@ extension AppStoreApi on AppStore {
 
   /// Recharge ce que le serveur connaît du compte connecté.
   Future<void> refresh() async {
-    if (!live) return;
     await Future.wait([
       _loadCatalog(),
       loadNotifications(),
@@ -183,6 +179,7 @@ extension AppStoreApi on AppStore {
         final operators = config.enabledOperators.where(mobileMoney.containsKey).toList();
         if (operators.isNotEmpty) enabledOperators = operators;
         paymentFeeRate = config.paymentFeeRate;
+        supportPhone = config.supportPhone == null ? null : localPhone(config.supportPhone!);
       });
     } on ApiException {
       // Réglages indisponibles : estimation par défaut, tous les opérateurs.
@@ -193,15 +190,6 @@ extension AppStoreApi on AppStore {
 
   /// [name] : « Prénom Nom » ; le premier mot est le prénom.
   Future<void> saveProfile(Role r, {required String name, required String phone, required String email, required String company}) async {
-    if (!live) {
-      return update(() {
-        profileOf(r)
-          ..name = name.trim()
-          ..phone = phone
-          ..email = email.trim()
-          ..company = company.trim();
-      });
-    }
     final parts = name.trim().split(RegExp(r'\s+'));
     _applyMe(await _api.updateMe(
       firstName: parts.first,
@@ -221,17 +209,6 @@ extension AppStoreApi on AppStore {
   /// Ajoute ([account] nul) ou modifie un compte Mobile Money.
   Future<void> saveAccount(Role r, MoneyAccount? account, String operator, String phone) async {
     final accounts = accountsOf(r);
-    if (!live) {
-      return update(() {
-        if (account == null) {
-          accounts.add(MoneyAccount(operator, phone, isDefault: accounts.isEmpty));
-        } else {
-          account
-            ..operator = operator
-            ..phone = phone;
-        }
-      });
-    }
     if (account?.id == null) {
       await _api.addMoneyAccount(_purpose(r), operator.toUpperCase(), intlPhone(phone), isDefault: accounts.isEmpty);
     } else {
@@ -241,27 +218,17 @@ extension AppStoreApi on AppStore {
   }
 
   Future<void> setDefaultAccount(Role r, MoneyAccount account) async {
-    if (live && account.id != null) {
-      await _api.updateMoneyAccount(account.id!, isDefault: true);
-      return _loadAccounts(r);
-    }
-    update(() {
-      for (final other in accountsOf(r)) {
-        other.isDefault = other == account;
-      }
-    });
+    final id = account.id;
+    if (id == null) return;
+    await _api.updateMoneyAccount(id, isDefault: true);
+    await _loadAccounts(r);
   }
 
   Future<void> removeAccount(Role r, MoneyAccount account) async {
-    if (live && account.id != null) {
-      await _api.deleteMoneyAccount(account.id!);
-      return _loadAccounts(r);
-    }
-    final accounts = accountsOf(r);
-    update(() {
-      accounts.remove(account);
-      if (account.isDefault && accounts.isNotEmpty) accounts.first.isDefault = true;
-    });
+    final id = account.id;
+    if (id == null) return;
+    await _api.deleteMoneyAccount(id);
+    await _loadAccounts(r);
   }
 
   // ───────────── Notifications ─────────────
@@ -269,7 +236,6 @@ extension AppStoreApi on AppStore {
   /// Notifications du serveur, avec l'icône et l'écran de chaque événement (`notifTarget`)
   /// et le compteur de non-lues (`meta.unread`).
   Future<void> loadNotifications() async {
-    if (!live) return;
     _applyNotifications(await _api.notificationsPage());
   }
 
@@ -284,7 +250,6 @@ extension AppStoreApi on AppStore {
       final count = comms.unreadNotifications;
       if (count != null) comms.unreadNotifications = notifs == null ? 0 : (count - targets.length).clamp(0, count);
     });
-    if (!live) return;
     try {
       await _api.markNotificationsRead(notifs == null ? null : [for (final n in targets) ?n.id]);
     } on ApiException {
@@ -313,25 +278,6 @@ extension AppStoreApi on AppStore {
 
   /// Ajoute ([existing] nul) ou modifie une adresse. Une seule adresse par défaut pour chaque usage.
   Future<void> saveAddress(SavedAddress? existing, {required String label, required Place place, required AddressKind kind, required String contact, required bool isDefault}) async {
-    if (!live) {
-      return update(() {
-        if (isDefault) {
-          for (final a in addresses.where((a) => a.kind == kind)) {
-            a.isDefault = false;
-          }
-        }
-        if (existing == null) {
-          addresses.add(SavedAddress(label, place, kind, contact: contact, isDefault: isDefault));
-        } else {
-          existing
-            ..label = label
-            ..place = place
-            ..kind = kind
-            ..contact = contact
-            ..isDefault = isDefault;
-        }
-      });
-    }
     final apiKind = kind == AddressKind.pickup ? 'PICKUP' : 'DROPOFF';
     final text = place.detail.isEmpty ? place.name : place.detail;
     final location = LatLng(place.lat, place.lng);
@@ -344,17 +290,14 @@ extension AppStoreApi on AppStore {
   }
 
   Future<void> deleteAddress(SavedAddress address) async {
-    if (live && address.id != null) {
-      await _api.deleteAddress(address.id!);
-      return _loadAddresses();
-    }
-    update(() => addresses.remove(address));
+    final id = address.id;
+    if (id == null) return;
+    await _api.deleteAddress(id);
+    await _loadAddresses();
   }
 
   /// Fait chiffrer la demande par le serveur, avec le code promo s'il y en a un.
-  /// En démonstration, le prix reste calculé sur place.
   Future<void> priceDraft({String? promoCode}) async {
-    if (!live) return;
     // Demande rechiffrée depuis l'écran (modifiée) : la course déjà créée ne lui correspond plus.
     draft.missionId = null;
     await _priceDraft(promoCode: promoCode);
@@ -363,12 +306,14 @@ extension AppStoreApi on AppStore {
   Future<void> _priceDraft({String? promoCode}) async {
     await _loadCatalog();
     final d = draft;
+    final (pickup, dropoff) = (d.pickup, d.dropoff);
+    if (pickup == null || dropoff == null) throw const ApiException(0, 'VALIDATION_FAILED', 'Pickup and dropoff are required.');
     final goods = goodsCategories.where((g) => g.code == goodsCodes[d.category]).firstOrNull;
     final category = vehicleCategories.where((c) => c.code == d.vehicle.code).firstOrNull;
     if (goods == null) throw const ApiException(0, 'PRICING_NOT_AVAILABLE', 'Unknown goods category.');
     final quote = await _api.quote(
-      pickup: LatLng(d.pickup.lat, d.pickup.lng),
-      dropoff: LatLng(d.to.lat, d.to.lng),
+      pickup: LatLng(pickup.lat, pickup.lng),
+      dropoff: LatLng(dropoff.lat, dropoff.lng),
       goodsCategoryId: goods.id,
       byWeight: d.byWeight,
       kg: d.kg,
@@ -404,7 +349,6 @@ extension AppStoreApi on AppStore {
   int get documentsDone => requiredDocuments.where(documents.contains).length;
 
   Future<void> loadCarrier() async {
-    if (!live) return;
     final profile = await _api.carrierProfile();
     final vehicles = (await _api.vehicles()).where((v) => v.status != 'RETIRED').toList();
     final current = vehicles.firstOrNull;
@@ -430,15 +374,14 @@ extension AppStoreApi on AppStore {
       }
       // Photo déjà sur le serveur : on la montre sans fichier local.
       if (documents.contains('VEHICLE_PHOTO') && vehiclePhotos.isEmpty) {
-        vehiclePhotos.add('demo');
-        _sentPhotos.add('demo');
+        vehiclePhotos.add(kPhotoWithoutFile);
+        _sentPhotos.add(kPhotoWithoutFile);
       }
     });
   }
 
   /// Crée ou met à jour le véhicule, puis envoie sa première photo pas encore envoyée.
   Future<void> saveVehicle() async {
-    if (!live) return;
     await _loadCatalog();
     final category = vehicleCategories.firstWhere((c) => c.code == vehicle.code);
     final payloadKg = (int.tryParse(capacity) ?? 0) * 1000;
@@ -455,7 +398,7 @@ extension AppStoreApi on AppStore {
 
   /// Envoie une pièce du dossier. [expiresAt] (AAAA-MM-JJ) est exigé pour [expiringDocuments].
   Future<void> addDocument(String type, String path, {String? expiresAt}) async {
-    if (live) await _upload(type, path, expiresAt: expiresAt);
+    await _upload(type, path, expiresAt: expiresAt);
     update(() {
       documents.add(type);
       rejectedDocuments.remove(type);
@@ -463,7 +406,7 @@ extension AppStoreApi on AppStore {
   }
 
   Future<void> _upload(String type, String path, {String? expiresAt}) async {
-    final bytes = await XFile(path).readAsBytes();
+    final bytes = path == kPhotoWithoutFile ? const [0xFF, 0xD8, 0xFF, 0xD9] : await XFile(path).readAsBytes();
     final mime = path.toLowerCase().endsWith('.png') ? 'image/png' : (path.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg');
     await _api.addDocument(type, bytes, mime, vehicleId: vehicleDocuments.contains(type) ? vehicleId : null, expiresAt: expiresAt);
     if (type == 'VEHICLE_PHOTO') documents.add(type);
@@ -471,7 +414,6 @@ extension AppStoreApi on AppStore {
 
   /// Envoie le dossier à ILT, avec le compte de versement par défaut.
   Future<void> submitDossier() async {
-    if (!live) return;
     final payout = accountsOf(Role.transporteur).where((a) => a.isDefault).firstOrNull ?? accountsOf(Role.transporteur).firstOrNull;
     if (payout?.id != null) await _api.setPayoutAccount(payout!.id!);
     final profile = await _api.submitCarrier();
@@ -487,14 +429,11 @@ extension on AppStore {
     _subscriptions.clear();
   }
 
-  /// Oublie le compte : en mode serveur, rien de la démonstration ne doit apparaître comme à soi.
+  /// Oublie le compte (déconnexion, session expirée).
   void _clearAccount() {
     _stopListening();
     realtime?.disconnect();
     courses.clear();
-    conversations.clear();
-    payouts.clear();
-    mission = MissionStep.offered;
     online = false;
     shipperRating = null;
     shipping.clear();
@@ -521,6 +460,6 @@ extension on AppStore {
     carrierStatus = null;
     verificationReason = null;
     vehicleId = null;
-    draft = Draft(dropoff: null);
+    draft = Draft();
   }
 }

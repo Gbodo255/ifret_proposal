@@ -169,13 +169,13 @@ class _TDossierScreenState extends State<TDossierScreen> {
     final done = store.documentsDone;
     final missing = required.length - done;
     final payout = store.accountsOf(Role.transporteur).where((a) => a.isDefault).firstOrNull ?? store.accountsOf(Role.transporteur).firstOrNull;
-    final payoutMissing = store.live && payout == null;
+    final payoutMissing = payout == null;
 
     Future<void> capture(String type) async {
       final path = await pickPhoto(context);
       if (path == null || !context.mounted) return;
       String? expiresAt;
-      if (store.live && expiringDocuments.contains(type)) {
+      if (expiringDocuments.contains(type)) {
         final now = DateTime.now();
         final date = await showDatePicker(
           context: context,
@@ -261,18 +261,17 @@ class _TDossierScreenState extends State<TDossierScreen> {
                       : Tag(store.rejectedDocuments.containsKey(type) ? 'Reprendre' : 'Ajouter', tone: Tone.dark, icon: LucideIcons.camera, onTap: () => capture(type)),
             ),
           ),
-        if (store.live)
-          AppCard(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            onTap: () => context.go(R.comptes, args: Role.transporteur),
-            child: Li(
-              icon: LucideIcons.wallet,
-              title: 'Compte de versement',
-              subtitle: payout == null ? 'Le numéro Mobile Money qui reçoit tes gains' : '${mobileMoney[payout.operator]} · ${formatPhone(payout.phone)}',
-              padding: EdgeInsets.zero,
-              trailing: payout == null ? const Tag('Ajouter', tone: Tone.dark, icon: LucideIcons.plus) : const Tag('Ajouté', tone: Tone.success, icon: LucideIcons.check),
-            ),
+        AppCard(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          onTap: () => context.go(R.comptes, args: Role.transporteur),
+          child: Li(
+            icon: LucideIcons.wallet,
+            title: 'Compte de versement',
+            subtitle: payout == null ? 'Le numéro Mobile Money qui reçoit tes gains' : '${mobileMoney[payout.operator]} · ${formatPhone(payout.phone)}',
+            padding: EdgeInsets.zero,
+            trailing: payout == null ? const Tag('Ajouter', tone: Tone.dark, icon: LucideIcons.plus) : const Tag('Ajouté', tone: Tone.success, icon: LucideIcons.check),
           ),
+        ),
         const Padding(padding: EdgeInsets.all(4), child: InfoRow(LucideIcons.lock, 'Tes documents ne sont vus que par l’équipe ILT. Touche une pièce ajoutée pour la reprendre.')),
       ],
     );
@@ -330,17 +329,7 @@ class _TAttenteScreenState extends State<TAttenteScreen> {
       padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
       gap: 16,
       foot: [
-        if (!store.live)
-          // Aperçu de la maquette : en production, la validation arrive d'ILT.
-          Cta(
-            'Aperçu : dossier validé',
-            tone: CtaTone.outline,
-            onTap: () {
-              store.update(() => store.dossierValidated = true);
-              context.home(Role.transporteur);
-            },
-          )
-        else if (changes)
+        if (changes)
           Cta('Compléter mon dossier', onTap: () => context.go(R.tDossier))
         else if (!closed)
           AsyncCta('Actualiser', tone: CtaTone.outline, icon: LucideIcons.refreshCw, action: _refresh),
@@ -366,7 +355,7 @@ class _TAttenteScreenState extends State<TAttenteScreen> {
             spacing: 16,
             children: [
               CheckStep(const Ck.done(), 'Compte et véhicule', '${store.vehicle.name} · ${store.plate}'),
-              CheckStep(changes ? const Ck.now() : const Ck.done(), 'Documents reçus', '${store.live ? store.documentsDone : 5} pièces sur ${store.live ? store.requiredDocuments.length : 5}'),
+              CheckStep(changes ? const Ck.now() : const Ck.done(), 'Documents reçus', '${store.documentsDone} pièces sur ${store.requiredDocuments.length}'),
               CheckStep(changes ? const Ck.todo() : const Ck.now(), 'Vérification par ILT', changes ? 'En attente de tes pièces' : 'En cours'),
               const CheckStep(Ck.todo(), 'Compte activé', 'Tu pourras passer en ligne'),
             ],
@@ -374,7 +363,7 @@ class _TAttenteScreenState extends State<TAttenteScreen> {
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
-          child: Lab(store.live ? 'Délai habituel : moins de $hours h les jours ouvrés.' : 'Délai habituel : moins de 24 h les jours ouvrés.'),
+          child: Lab('Délai habituel : moins de $hours h les jours ouvrés.'),
         ),
       ],
     );

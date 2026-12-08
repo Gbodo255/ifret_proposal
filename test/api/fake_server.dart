@@ -112,7 +112,7 @@ class FakeServer {
           'enabledOperators': ['MTN', 'MOOV', 'CELTIIS'],
           'paymentFeeRate': 0.015,
           'verificationTargetHours': 48,
-          'supportPhone': null,
+          'supportPhone': '+2290121000000',
         });
     on('GET', 'catalog/goods-categories', (r, m) => [
           {'id': 'g-mat', 'code': 'MATERIALS', 'status': 'ALLOWED'},

@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../api/backend.dart';
-import '../data/store.dart';
 import '../services/device.dart';
 import '../theme/tokens.dart';
 import 'forms.dart';
@@ -92,41 +91,6 @@ class SkeletonList extends StatelessWidget {
       );
 }
 
-/// Affiche [SkeletonList] un court instant à la première ouverture, puis le contenu en fondu.
-// shortcut: délai fixe de démonstration, à remplacer par l'attente réelle de la réponse du serveur.
-class Loaded extends StatefulWidget {
-  const Loaded({super.key, required this.builder});
-  final WidgetBuilder builder;
-
-  @override
-  State<Loaded> createState() => _LoadedState();
-}
-
-class _LoadedState extends State<Loaded> {
-  bool _ready = false;
-  Timer? _timer;
-
-  @override
-  void initState() {
-    super.initState();
-    _timer = Timer(const Duration(milliseconds: 420), () => setState(() => _ready = true));
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AnimatedSwitcher(
-        duration: kMedium,
-        switchInCurve: kEase,
-        layoutBuilder: (current, previous) => Stack(alignment: Alignment.topCenter, children: [...previous, ?current]),
-        child: _ready ? KeyedSubtree(key: const ValueKey('content'), child: widget.builder(context)) : const SkeletonList(),
-      );
-}
-
 /// Bouton dont l'action passe par le serveur : il montre l'attente et bloque le double appui.
 class AsyncCta extends StatefulWidget {
   const AsyncCta(this.text, {super.key, required this.action, this.tone = CtaTone.primary, this.icon, this.enabled = true, this.validate});
@@ -147,16 +111,9 @@ class _AsyncCtaState extends State<AsyncCta> {
   bool _busy = false;
 
   /// Le bouton tourne pendant l'appel au serveur ; une erreur du serveur s'affiche en bas d'écran.
-  /// Sans serveur, un court délai simule l'aller-retour.
   Future<void> _run() async {
     if (widget.validate?.call() == false) return;
     setState(() => _busy = true);
-    if (!context.store.live) {
-      await Future<void>.delayed(kServerDelay);
-      if (!mounted) return;
-      setState(() => _busy = false);
-      return widget.action();
-    }
     try {
       await widget.action();
     } on ApiException catch (e) {

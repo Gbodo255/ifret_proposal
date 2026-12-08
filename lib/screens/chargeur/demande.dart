@@ -48,8 +48,10 @@ class _TrajetScreenState extends State<TrajetScreen> {
   bool _tried = false;
 
   String? _error(Draft d) {
-    if (d.dropoff == null) return 'Choisis le lieu de livraison.';
-    if (d.pickup.distanceTo(d.dropoff!) < .2) return 'Le chargement et la livraison sont au même endroit.';
+    final (pickup, dropoff) = (d.pickup, d.dropoff);
+    if (pickup == null) return 'Choisis le lieu de chargement.';
+    if (dropoff == null) return 'Choisis le lieu de livraison.';
+    if (pickup.distanceTo(dropoff) < .2) return 'Le chargement et la livraison sont au même endroit.';
     return null;
   }
 
@@ -133,7 +135,7 @@ class _TrajetScreenState extends State<TrajetScreen> {
           spacing: 12,
           children: [
             const Sub('Distance estimée'),
-            Flexible(child: Text(draft.dropoff == null ? '—' : '${draft.km} km · ${draft.duration}', style: Ts.b)),
+            Flexible(child: Text(draft.pickup == null || draft.dropoff == null ? '—' : '${draft.km} km · ${draft.duration}', style: Ts.b)),
           ],
         ),
       ],
@@ -587,20 +589,19 @@ class RecapScreen extends StatelessWidget {
                   ],
                 ),
               ),
-              if (store.live)
-                Row(
-                  spacing: 8,
-                  children: [
-                    const Icon(LucideIcons.ticket, size: 16),
-                    Expanded(
-                      child: Text(
-                        d.promoCode.isEmpty ? 'Un code promo ?' : 'Code ${d.promoCode}${d.discount > 0 ? ' · − ${money(d.discount)}' : ''}',
-                        style: Ts.small.copyWith(fontWeight: FontWeight.w600),
-                      ),
+              Row(
+                spacing: 8,
+                children: [
+                  const Icon(LucideIcons.ticket, size: 16),
+                  Expanded(
+                    child: Text(
+                      d.promoCode.isEmpty ? 'Un code promo ?' : 'Code ${d.promoCode}${d.discount > 0 ? ' · − ${money(d.discount)}' : ''}',
+                      style: Ts.small.copyWith(fontWeight: FontWeight.w600),
                     ),
-                    TextLink(d.promoCode.isEmpty ? 'Ajouter' : 'Modifier', onTap: () => _promo(context)),
-                  ],
-                ),
+                  ),
+                  TextLink(d.promoCode.isEmpty ? 'Ajouter' : 'Modifier', onTap: () => _promo(context)),
+                ],
+              ),
               if (suggested != null && suggested != d.vehicle)
                 Row(
                   spacing: 8,
@@ -615,7 +616,7 @@ class RecapScreen extends StatelessWidget {
                 spacing: 8,
                 children: [
                   const Padding(padding: EdgeInsets.only(top: 1), child: Icon(LucideIcons.info, size: 14)),
-                  Expanded(child: Text(store.live ? 'Le prix final dépend des frais imprévus validés par ILT. Frais de paiement en sus.' : 'Le prix final dépend des frais imprévus validés par ILT.', style: Ts.lab)),
+                  const Expanded(child: Text('Le prix final dépend des frais imprévus validés par ILT. Frais de paiement en sus.', style: Ts.lab)),
                 ],
               ),
             ],
@@ -626,7 +627,7 @@ class RecapScreen extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: 14,
             children: [
-              RoutePoints(fromLabel: 'Chargement · $when', from: d.pickup.name, toLabel: 'Livraison · ${d.km} km', to: d.to.name),
+              RoutePoints(fromLabel: 'Chargement · $when', from: d.pickup?.name ?? '—', toLabel: 'Livraison · ${d.km} km', to: d.dropoff?.name ?? '—'),
               const Hr(),
               Row(
                 spacing: 12,
@@ -677,12 +678,6 @@ class _PaiementScreenState extends State<PaiementScreen> with PayerHolder {
           'Payer ${money(deposit)}',
           validate: payer.validate,
           action: () async {
-            if (!store.live) {
-              final course = store.confirmDraft(payer.operator);
-              // Après le paiement, « retour » ramène à l'accueil, pas à l'écran de paiement.
-              Navigator.pushNamedAndRemoveUntil(context, R.cRecherche, ModalRoute.withName(R.c), arguments: course.ref);
-              return;
-            }
             final Course course;
             try {
               course = await store.orderDraft();
@@ -735,8 +730,8 @@ class RechercheScreen extends StatelessWidget {
     final c = context.c;
     final store = context.store;
     final course = store.course(courseRef);
-    // Mode serveur : l'étape vient du serveur (temps réel), plus de bouton d'aperçu.
-    final s = store.live ? course.serverStatus : null;
+    // L'étape vient du serveur (temps réel).
+    final s = course.serverStatus;
     // L'acompte se paie sur la course exacte, jamais sur celle du repli de course().
     final unpaid = s == MissionStatus.pendingDeposit && store.courseExact(courseRef) != null;
     final relay = s == MissionStatus.awaitingDecision;
@@ -833,7 +828,7 @@ class RechercheScreen extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     spacing: 10,
                     children: [
-                      if (!store.live) const Tag('Rayon 5 km · palier 1 sur 3', tone: Tone.neutral) else if (s != null) Tag(missionStatusLabel(s), tone: Tone.neutral),
+                      if (s != null) Tag(missionStatusLabel(s), tone: Tone.neutral),
                       Semantics(
                         header: true,
                         liveRegion: true,
@@ -855,17 +850,7 @@ class RechercheScreen extends StatelessWidget {
                         _ => 'Ta demande ${course.ref} est partie aux transporteurs vérifiés autour de ${course.from.name}. Le premier qui accepte prend la mission.',
                       }),
                       const SizedBox(height: 6),
-                      // Aperçu de la maquette : en production, l'acceptation arrive du serveur.
-                      if (!store.live)
-                        Cta(
-                          'Aperçu : un transporteur accepte',
-                          tone: CtaTone.outline,
-                          onTap: () {
-                            store.carrierAccepts(course);
-                            Navigator.pushReplacementNamed(context, R.cSuivi, arguments: course.ref);
-                          },
-                        )
-                      else if (unpaid)
+                      if (unpaid)
                         Cta(
                           'Payer l’acompte',
                           // Le chargeur choisit à nouveau l'opérateur et le numéro à débiter.
@@ -887,6 +872,6 @@ class RechercheScreen extends StatelessWidget {
       ),
     );
     // Transporteur trouvé : on passe au suivi dès que le serveur le dit.
-    return store.live ? MissionFollower(courseRef: courseRef, leave: (s) => s.hasDriver || s == MissionStatus.delivered || s == MissionStatus.closed || s == MissionStatus.disputed, child: page) : page;
+    return MissionFollower(courseRef: courseRef, leave: (s) => s.hasDriver || s == MissionStatus.delivered || s == MissionStatus.closed || s == MissionStatus.disputed, child: page);
   }
 }

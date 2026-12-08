@@ -17,6 +17,8 @@ import 'package:ifret/services/polyline.dart';
 import 'package:ifret/widgets/ui.dart' show Dig;
 
 import 'fake_server.dart';
+import '../support/fakes.dart';
+import '../support/places.dart';
 
 final _now = DateTime.now().toUtc().toIso8601String();
 
@@ -217,8 +219,10 @@ void main() {
     final (store, rt, navigator) = await _open(tester, server);
     expect(store.paymentFeeRate, 0.015, reason: 'taux lu dans GET /config');
     store.update(() => store.draft
-      ..pickup = Mock.port
-      ..dropoff = Mock.arzeke);
+      ..pickup = TestPlaces.port
+      ..dropoff = TestPlaces.arzeke
+      ..recipientName = 'Aïcha Bio'
+      ..recipientPhone = '0196000034');
     await _run(tester, store.priceDraft());
     navigator.pushNamed(R.cPaiement);
     await _wait(tester);
@@ -305,8 +309,8 @@ void main() {
       ..on('GET', r'payments/p\d', (r, m) => _payment(id: 'p$payments', status: 'PENDING', widget: true));
     final (store, _, navigator) = await _open(tester, server);
     store.update(() => store.draft
-      ..pickup = Mock.port
-      ..dropoff = Mock.arzeke);
+      ..pickup = TestPlaces.port
+      ..dropoff = TestPlaces.arzeke);
     await _run(tester, store.priceDraft());
     navigator.pushNamed(R.cPaiement);
     await _wait(tester);
@@ -388,7 +392,9 @@ void main() {
       ..on('POST', 'missions/mi1/payments', (r, m) => _payment(purpose: 'BALANCE', amount: 12000))
       ..on('GET', 'payments/p1', (r, m) => _payment(purpose: 'BALANCE', amount: 12000));
     final (store, rt, navigator) = await _open(tester, server);
-    store.update(() => store.draft.dropoff = Mock.arzeke);
+    store.update(() => store.draft
+      ..pickup = TestPlaces.port
+      ..dropoff = TestPlaces.arzeke);
     server.on('POST', 'quotes', (r, m) => {
           'id': 'q1',
           'vehicleCategory': {'code': 'TRUCK_10T'},

@@ -15,7 +15,7 @@ import '../../widgets/layout.dart';
 import '../../widgets/ui.dart';
 import 'labels.dart';
 
-// Onglets du transporteur en mode serveur (accueil, missions, gains), retrait et relevé.
+// Onglets du transporteur (accueil, missions, gains), retrait et relevé.
 
 /// Passe en ligne ou hors ligne ; un refus du serveur montre ses motifs en clair.
 Future<void> toggleAvailability(BuildContext context) async {

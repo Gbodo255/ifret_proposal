@@ -1,3 +1,6 @@
+# Réglages locaux (modèle commité : .env.example)
+.env
+
 # Miscellaneous
 *.class
 *.log
@@ -50,3 +53,7 @@ app.*.map.json
 # APK remis a la main
 /*.apk
 ios/Flutter/Keys.xcconfig
+
+# Sorties de compilation Android (Gradle, Kotlin)
+android/.kotlin/
+android/build/

@@ -7,6 +7,7 @@ import 'package:ifret/routes.dart';
 import 'package:ifret/services/push.dart';
 
 import 'fake_server.dart';
+import '../support/fakes.dart';
 
 Future<(AppStore, MemoryTokenStore)> _launch(FakeServer server, {PushService? push}) async {
   final tokens = MemoryTokenStore()..tokens = const Tokens('a1', 'r1');

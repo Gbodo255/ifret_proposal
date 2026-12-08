@@ -17,7 +17,7 @@ import '../../widgets/ui.dart';
 import '../chat_entry.dart';
 import 'labels.dart';
 
-// Vie d'une mission côté transporteur en mode serveur : offre, départ, chargement, ajustements,
+// Vie d'une mission côté transporteur : offre, départ, chargement, ajustements,
 // arrivée, QR du solde, livraison par code, annulation et notation du chargeur.
 
 /// Passe à l'écran de l'étape où en est la mission.
@@ -752,7 +752,7 @@ class _LiveDeliveryScreenState extends State<LiveDeliveryScreen> {
           },
           action: () => _deliver(m),
         ),
-        if (locked) LinkBtn('Appeler l’assistance ILT', icon: LucideIcons.phone, onTap: () => callNumber(context, kAssistancePhone)),
+        if (locked && store.supportPhone != null) LinkBtn('Appeler l’assistance ILT', icon: LucideIcons.phone, onTap: () => callNumber(context, store.supportPhone!)),
       ],
       children: [
         const Tag('Solde payé · tu peux décharger', tone: Tone.success, icon: LucideIcons.circleCheck, height: 32),

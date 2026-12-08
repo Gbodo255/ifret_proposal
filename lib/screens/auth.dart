@@ -137,8 +137,8 @@ class _TelephoneScreenState extends State<TelephoneScreen> {
               return phoneError(_phone) == null;
             },
             action: () async {
-              // Avec le serveur, le SMS part avant d'ouvrir l'écran du code.
-              if (context.store.live) await context.store.sendPhoneCode(_phone);
+              // Le SMS part avant d'ouvrir l'écran du code.
+              await context.store.sendPhoneCode(_phone);
               if (context.mounted) context.go(R.code, args: (widget.role, _phone));
             },
           ),
@@ -188,7 +188,7 @@ class _CodeScreenState extends State<CodeScreen> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final store = context.store;
-    if (_phoneAuth != null || !store.live) return;
+    if (_phoneAuth != null) return;
     final auth = _phoneAuth = store.phoneAuth;
     auth.autoVerified.addListener(_onAutoVerified);
     // Validé avant l'ouverture de l'écran (numéro reconnu sans SMS).
@@ -208,13 +208,11 @@ class _CodeScreenState extends State<CodeScreen> {
 
   Future<void> _resend() async {
     final store = context.store;
-    if (store.live) {
-      try {
-        await store.sendPhoneCode(widget.phone, resend: true);
-      } on ApiException catch (e) {
-        if (mounted) toast(context, e.userMessage);
-        return;
-      }
+    try {
+      await store.sendPhoneCode(widget.phone, resend: true);
+    } on ApiException catch (e) {
+      if (mounted) toast(context, e.userMessage);
+      return;
     }
     if (!mounted) return;
     _countdown();
@@ -237,11 +235,10 @@ class _CodeScreenState extends State<CodeScreen> {
     super.dispose();
   }
 
-  /// Avec le serveur : le numéro est vérifié, et un compte existant est orienté vers la connexion.
+  /// Le numéro est vérifié par le serveur, et un compte existant est orienté vers la connexion.
   Future<void> _verify() async {
     final store = context.store;
     final next = widget.reset ? () => context.go(R.nouveauMdp, args: widget.phone) : () => context.go(R.identite, args: (widget.role, widget.phone));
-    if (!store.live) return next();
     final verification = await store.verifyPhone(widget.phone, _code, widget.reset ? 'RESET_PASSWORD' : 'REGISTER');
     if (!mounted) return;
     store.phoneToken = verification.token;
@@ -263,7 +260,7 @@ class _CodeScreenState extends State<CodeScreen> {
       padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
       gap: 16,
       foot: [
-        // Le code est vérifié par Firebase ; avec FAKE_PHONE_AUTH=true, tout code de 6 chiffres passe.
+        // Le code est vérifié par Firebase, puis le numéro par le serveur.
         AsyncCta(
           'Vérifier',
           validate: () {
@@ -327,30 +324,17 @@ class _IdentiteScreenState extends State<IdentiteScreen> {
 
   Future<void> _save() async {
     final store = context.store;
-    if (store.live) {
-      final route = await store.register(
-        as: widget.role,
-        phoneToken: store.phoneToken ?? '',
-        firstName: _first,
-        lastName: _last,
-        email: _email,
-        company: _company,
-        password: _password,
-      );
-      store.phoneToken = null;
-      if (mounted) context.reset(route);
-      return;
-    }
-    store.update(() {
-      store.role = widget.role;
-      store.profileOf(widget.role)
-        ..name = '${_first.trim()} ${_last.trim()}'
-        ..phone = widget.phone.isEmpty ? store.profileOf(widget.role).phone : widget.phone
-        ..email = _email.trim()
-        ..company = _company.trim();
-      if (widget.phone.isNotEmpty) store.accountOf(widget.role).phone = widget.phone;
-    });
-    widget.role == Role.chargeur ? context.home(Role.chargeur) : context.go(R.tVehicule);
+    final route = await store.register(
+      as: widget.role,
+      phoneToken: store.phoneToken ?? '',
+      firstName: _first,
+      lastName: _last,
+      email: _email,
+      company: _company,
+      password: _password,
+    );
+    store.phoneToken = null;
+    if (mounted) context.reset(route);
   }
 
   @override
@@ -425,8 +409,6 @@ class _ConnexionScreenState extends State<ConnexionScreen> {
 
   Future<void> _login() async {
     final store = context.store;
-    // Sans serveur, la démonstration ouvre le compte chargeur.
-    if (!store.live) return context.home(Role.chargeur);
     final route = await store.login(_phone, _password);
     if (mounted) context.reset(route);
   }
@@ -488,7 +470,7 @@ class _OubliScreenState extends State<OubliScreen> {
               return phoneError(_phone) == null;
             },
             action: () async {
-              if (context.store.live) await context.store.sendPhoneCode(_phone);
+              await context.store.sendPhoneCode(_phone);
               if (context.mounted) context.go(R.oubliCode, args: _phone);
             },
           ),
@@ -517,10 +499,6 @@ class _NouveauMdpScreenState extends State<NouveauMdpScreen> {
 
   Future<void> _save() async {
     final store = context.store;
-    if (!store.live) {
-      toast(context, 'Mot de passe modifié');
-      return context.reset(R.connexion, args: widget.phone);
-    }
     await store.resetPassword(store.phoneToken ?? '', _password);
     store.phoneToken = null;
     final route = await store.login(widget.phone, _password);

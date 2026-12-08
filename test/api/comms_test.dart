@@ -13,9 +13,12 @@ import 'package:ifret/app.dart';
 import 'package:ifret/data/store.dart';
 import 'package:ifret/routes.dart';
 import 'package:ifret/screens/chat_entry.dart';
+import 'package:ifret/services/device.dart' show testPosition;
 import 'package:ifret/services/push.dart';
 
 import 'fake_server.dart';
+import '../support/fakes.dart';
+import '../support/places.dart';
 
 String _at(int minutes) => DateTime.utc(2026, 12, 1, 9).add(Duration(minutes: minutes)).toIso8601String();
 
@@ -99,6 +102,10 @@ Future<AppStore> _signedIn(FakeServer server, {FakeRealtime? realtime, PushServi
 Future<void> _settle() => Future<void>.delayed(Duration.zero);
 
 void main() {
+  // Les signalements joignent la position de l'appareil.
+  setUp(() => testPosition = TestPlaces.cotonou);
+  tearDown(() => testPosition = null);
+
   group('messagerie', () {
     test('conversations, messages par pages, envoi texte et photo', () async {
       final server = _server();
@@ -132,7 +139,7 @@ void main() {
       expect(t.pending, isEmpty);
       expect(store.messagePreview(t.last!), 'Toi : Je suis au portail');
 
-      await store.sendChatPhoto('c1', 'demo');
+      await store.sendChatPhoto('c1', kPhotoWithoutFile);
       expect(server.lastBody('POST', 'files/upload-url')!['purpose'], 'CHAT_PHOTO');
       expect(server.calls, contains('PUT /bucket/k1.jpg'));
       expect(server.lastBody('POST', 'conversations/c1/messages'), {'photoKey': 'files/k1.jpg'});
@@ -280,8 +287,8 @@ void main() {
     test('photos REPORT_PHOTO, position, profil du rôle, liste', () async {
       final server = _server();
       final store = await _signedIn(server);
-      final report = await store.sendReport(Role.chargeur, category: 'GOODS_DAMAGED', description: ' Cartons mouillés ', photos: ['demo', 'demo'], location: const LatLng(6.36, 2.43));
-      expect(report!.reference, 'SIG-0112-0001');
+      final report = await store.sendReport(Role.chargeur, category: 'GOODS_DAMAGED', description: ' Cartons mouillés ', photos: [kPhotoWithoutFile, kPhotoWithoutFile], location: const LatLng(6.36, 2.43));
+      expect(report.reference, 'SIG-0112-0001');
       expect(server.calls.where((c) => c == 'POST files/upload-url'), hasLength(2));
       expect(server.lastBody('POST', 'files/upload-url')!['purpose'], 'REPORT_PHOTO');
       final body = server.lastBody('POST', 'reports')!;

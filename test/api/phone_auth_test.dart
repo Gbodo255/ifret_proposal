@@ -1,4 +1,4 @@
-// Vérification du numéro : le jeton obtenu (Firebase, ou simulé) part au serveur.
+// Vérification du numéro : le jeton obtenu de Firebase part au serveur ; sans Firebase, aucun repli simulé.
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -7,20 +7,23 @@ import 'package:http/testing.dart';
 import 'package:ifret/api/backend.dart';
 import 'package:ifret/api/phone_auth.dart';
 import 'package:ifret/data/store.dart';
+import '../support/fakes.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('sans Firebase, le jeton simulé porte le numéro', () async {
+  test('faux de test : le jeton porte le numéro', () async {
     final auth = FakePhoneAuth();
     await auth.sendCode('+2290197000012');
-    expect(await auth.confirm('+2290197000012', '123456'), 'fake-phone:+2290197000012');
+    expect(await auth.confirm('+2290197000012', '123456'), 'test-phone:+2290197000012');
     expect(auth.autoVerified.value, isFalse);
   });
 
-  test('Firebase n’est choisi que s’il est initialisé', () {
+  test('sans Firebase, la vérification par SMS est indisponible, jamais simulée', () async {
     PhoneAuth.firebaseReady = false;
-    expect(PhoneAuth.fromConfig(), isA<FakePhoneAuth>());
+    final auth = PhoneAuth.fromConfig();
+    expect(auth, isA<UnavailablePhoneAuth>());
+    await expectLater(auth.sendCode('+2290197000012'), throwsA(isA<ApiException>().having((e) => e.code, 'code', 'SMS_UNAVAILABLE')));
   });
 
   test('le store envoie le jeton au serveur et rend sa vérification', () async {
@@ -45,7 +48,7 @@ void main() {
     await store.sendPhoneCode('0197000012');
     final verification = await store.verifyPhone('0197000012', '123456', 'REGISTER');
 
-    expect(bodies.single, {'idToken': 'fake-phone:+2290197000012', 'purpose': 'REGISTER'});
+    expect(bodies.single, {'idToken': 'test-phone:+2290197000012', 'purpose': 'REGISTER'});
     expect(verification.token, 'pv-token');
     expect(verification.accountExists, isFalse);
   });
