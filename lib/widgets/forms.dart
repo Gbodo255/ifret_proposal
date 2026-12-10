@@ -320,19 +320,65 @@ class IfCheckbox extends StatelessWidget {
   }
 }
 
-class QuantityStepper extends StatelessWidget {
-  const QuantityStepper({super.key, required this.label, required this.value, required this.onChanged, this.min = 1, this.max = 999});
+/// Quantité entière : boutons − et +, et le chiffre se tape directement (ex. 100 colis).
+/// Un champ vidé ou hors limites reprend la dernière valeur valable en quittant le champ.
+class QuantityStepper extends StatefulWidget {
+  const QuantityStepper({super.key, required this.label, required this.value, required this.onChanged, this.min = 1, this.max = 999, this.fieldKey});
   final String label;
   final int value;
   final ValueChanged<int> onChanged;
   final int min;
   final int max;
 
+  /// Clé du champ de saisie (tests).
+  final Key? fieldKey;
+
+  @override
+  State<QuantityStepper> createState() => _QuantityStepperState();
+}
+
+class _QuantityStepperState extends State<QuantityStepper> {
+  late final _text = TextEditingController(text: '${widget.value}');
+  final _focus = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(() {
+      if (!_focus.hasFocus) _show(widget.value);
+    });
+  }
+
+  @override
+  void didUpdateWidget(QuantityStepper old) {
+    super.didUpdateWidget(old);
+    // Valeur changée par les boutons ou ailleurs : le champ suit, sauf pendant la saisie du même nombre.
+    if (int.tryParse(_text.text) != widget.value) _show(widget.value);
+  }
+
+  @override
+  void dispose() {
+    _text.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _show(int value) {
+    final text = '$value';
+    if (_text.text != text) _text.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
+  }
+
+  void _typed(String text) {
+    final v = int.tryParse(text);
+    if (v != null && v >= widget.min && v <= widget.max && v != widget.value) widget.onChanged(v);
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.c;
+    final value = widget.value;
     Widget button(IconData icon, String name, int next) {
-      final enabled = next >= min && next <= max;
+      final enabled = next >= widget.min && next <= widget.max;
       return Box(
         width: 40,
         height: 40,
@@ -340,22 +386,53 @@ class QuantityStepper extends StatelessWidget {
         color: c.surface,
         border: BorderSide(color: enabled ? c.lineStrong : c.line, width: 1.5),
         label: name,
-        onTap: enabled ? () => onChanged(next) : null,
+        onTap: enabled
+            ? () {
+                _focus.unfocus();
+                widget.onChanged(next);
+              }
+            : null,
         child: Icon(icon, color: enabled ? c.ink : c.muted.withValues(alpha: .5)),
       );
     }
 
+    final typed = int.tryParse(_text.text);
+    final outOfRange = _focus.hasFocus && (typed == null || typed < widget.min || typed > widget.max);
     return Row(
       spacing: 16,
       children: [
-        Expanded(child: Text(label, style: const TextStyle(fontWeight: FontWeight.w500))),
+        Expanded(child: Text(widget.label, style: const TextStyle(fontWeight: FontWeight.w500))),
         Row(
           spacing: 8,
           children: [
             button(LucideIcons.minus, 'Diminuer', value - 1),
-            ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: 56),
-              child: Semantics(liveRegion: true, child: Text('$value', textAlign: TextAlign.center, style: Ts.h2)),
+            Container(
+              width: 72,
+              height: 40,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(kRadius),
+                border: Border.all(color: outOfRange ? c.danger : c.lineStrong, width: 1.5),
+              ),
+              child: Semantics(
+                label: widget.label,
+                child: TextField(
+                  key: widget.fieldKey,
+                  controller: _text,
+                  focusNode: _focus,
+                  textAlign: TextAlign.center,
+                  keyboardType: TextInputType.number,
+                  textInputAction: TextInputAction.done,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter('${widget.max}'.length)],
+                  onChanged: (t) {
+                    setState(() {});
+                    _typed(t);
+                  },
+                  onTap: () => _text.selection = TextSelection(baseOffset: 0, extentOffset: _text.text.length),
+                  style: Ts.h2.copyWith(color: c.ink),
+                  decoration: InputDecoration.collapsed(hintText: '${widget.min}', hintStyle: Ts.h2.copyWith(color: c.lineStrong)),
+                ),
+              ),
             ),
             button(LucideIcons.plus, 'Augmenter', value + 1),
           ],
