@@ -192,7 +192,7 @@ class _PaiementEnCoursScreenState extends State<PaiementEnCoursScreen> {
     final (IconData icon, String title, String sub) = switch (status) {
       _ when _error != null => (LucideIcons.circleAlert, 'Le paiement n’a pas pu démarrer', _error!.userMessage),
       PaymentStatus.succeeded => (LucideIcons.circleCheck, 'Paiement confirmé', '${_r.label} de ${money(_r.amount)} reçu par i-fret.'),
-      PaymentStatus.failed => (LucideIcons.circleX, 'Paiement refusé', failure == null ? 'Le débit n’a pas été validé. Aucun montant n’a été prélevé.' : 'Motif : $failure. Aucun montant n’a été prélevé.'),
+      PaymentStatus.failed => (LucideIcons.circleX, 'Paiement refusé', '${_failureText(failure)} Aucun montant n’a été prélevé.'),
       PaymentStatus.expired => (LucideIcons.clock, 'Paiement expiré', 'Le délai de validation est passé. Tu peux réessayer.'),
       PaymentStatus.toReconcile => (LucideIcons.searchCheck, 'Vérification par ILT', 'Ton paiement doit être vérifié par l’équipe ILT. Tu es prévenu dès que c’est fait.'),
       _ when _closed => (LucideIcons.circlePause, 'Paiement non terminé', 'Tu as fermé la fenêtre de paiement sans valider. Rouvre-la pour payer ${money(total)}, ou choisis un autre moyen de paiement.'),
@@ -495,3 +495,16 @@ class _SoldeCodeScreenState extends State<SoldeCodeScreen> with PayerHolder {
     );
   }
 }
+
+/// Motif d'échec du serveur (`failureReason`) en français. Un code technique inconnu
+/// (`SOME_CODE`) n'est pas montré tel quel ; un motif en clair l'est.
+String _failureText(String? reason) => switch (reason) {
+      'DECLINED' => 'Le débit a été refusé sur le téléphone ou par l’opérateur.',
+      'PROVIDER_REFUSED' => 'Le service de paiement a refusé la demande. Vérifie le numéro et l’opérateur choisis.',
+      'PROVIDER_UNAVAILABLE' => 'Le service de paiement ne répondait pas.',
+      'MODE_UNAVAILABLE' => 'Ce moyen de paiement n’est pas disponible pour le moment.',
+      'AMOUNT_MISMATCH' => 'Le montant payé ne correspond pas au montant attendu.',
+      null || '' => 'Le débit n’a pas été validé.',
+      final code when RegExp(r'^[A-Z0-9_]+$').hasMatch(code) => 'Le débit n’a pas été validé.',
+      final text => 'Motif : $text.',
+    };
