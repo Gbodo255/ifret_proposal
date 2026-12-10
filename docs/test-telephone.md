@@ -110,7 +110,7 @@ Dans le `.env` de l'application, renseigner `ENV=local`, `API_BASE_URL=http://IP
 
 ```sh
 flutter devices
-flutter run -d <téléphone> --dart-define-from-file=.env
+flutter run -d <téléphone>
 ```
 
 - `API_BASE_URL` : racine du serveur, sans `/api/v1`.

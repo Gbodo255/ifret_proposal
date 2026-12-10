@@ -50,12 +50,12 @@ GOOGLE_MAPS_ANDROID_KEY=VOTRE_CLE_ANDROID
 GOOGLE_MAPS_IOS_KEY=VOTRE_CLE_IOS
 ```
 
-Les mêmes clés servent en staging et en production. Elles doivent
-aussi être transmises à Dart pour les suggestions, avec `--dart-define-from-file=.env` :
+Les mêmes clés servent en staging et en production. L'app les lit aussi dans `.env`, au
+lancement, pour les suggestions d'adresses :
 
 ```
-flutter run --dart-define-from-file=.env
-flutter build apk --dart-define-from-file=.env
+flutter run
+flutter build apk
 ```
 
 Sans cette option, la carte native peut fonctionner, mais la recherche Places affiche une erreur.
@@ -82,7 +82,7 @@ inclus par `Debug.xcconfig` et `Release.xcconfig`.
 À lancer une première fois sur le Mac, puis à chaque changement de clé. `Info.plist` reçoit la
 valeur dans `GMSApiKey` (`$(GOOGLE_MAPS_IOS_KEY)`) et `AppDelegate.swift` la transmet au SDK
 (`GMSServices.provideAPIKey`) au démarrage. Le script lit `GOOGLE_MAPS_IOS_KEY`, puis lancer
-`flutter run --dart-define-from-file=.env`. Le SDK Places utilisé demande iOS 16 au minimum.
+`flutter run`. Le SDK Places utilisé demande iOS 16 au minimum.
 
 ## Empreintes SHA-1 (restriction Android)
 

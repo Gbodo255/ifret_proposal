@@ -1,12 +1,18 @@
 /// Erreur rendue par le serveur (`{ error: { code, message, details } }`) ou par le réseau.
 class ApiException implements Exception {
-  const ApiException(this.status, this.code, this.message, {this.details});
-  const ApiException.network() : status = 0, code = 'NETWORK', message = '', details = null;
+  const ApiException(this.status, this.code, this.message, {this.details, this.requestId}) : cause = null;
+  const ApiException.network([this.cause]) : status = 0, code = 'NETWORK', message = '', details = null, requestId = null;
 
   final int status;
   final String code;
   final String message;
   final Object? details;
+
+  /// `error.requestId` du serveur : la même valeur que `x-request-id` dans ses logs.
+  final String? requestId;
+
+  /// Erreur réseau d'origine (délai dépassé, connexion refusée, certificat…), pour le journal.
+  final Object? cause;
 
   bool get isNetwork => code == 'NETWORK';
 
@@ -89,5 +95,5 @@ class ApiException implements Exception {
   }
 
   @override
-  String toString() => 'ApiException($status, $code, $message)';
+  String toString() => 'ApiException($status, $code, $message${requestId == null ? '' : ', requestId: $requestId'}${cause == null ? '' : ', cause: $cause'})';
 }

@@ -6,6 +6,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
 import 'errors.dart';
+import 'http_log.dart';
 
 export 'errors.dart';
 
@@ -75,7 +76,7 @@ class ApiClient {
   ApiClient({required String baseUrl, required this.tokenStore, http.Client? httpClient, this.timeout = const Duration(seconds: 20)})
       : baseUrl = baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl,
         _root = Uri.parse(baseUrl.endsWith('/') ? '${baseUrl}api/v1/' : '$baseUrl/api/v1/'),
-        _http = httpClient ?? http.Client();
+        _http = HttpLog.wrap(httpClient ?? http.Client());
 
   /// Adresse du serveur, sans `/api/v1` ni barre finale (le temps réel s'y connecte aussi).
   final String baseUrl;
@@ -157,9 +158,11 @@ class ApiClient {
   }
 
   Future<http.Response> _once(String method, String path, {Object? body, ApiProfile? profile, Map<String, String>? query, required bool auth, String? idempotencyKey}) async {
+    final requestId = HttpLog.nextRequestId();
     final request = http.Request(method, _root.resolve(path).replace(queryParameters: query?.isEmpty ?? true ? null : query))
       ..headers['accept'] = 'application/json'
-      ..headers['accept-language'] = 'fr';
+      ..headers['accept-language'] = 'fr'
+      ..headers['x-request-id'] = requestId;
     if (body != null) {
       request
         ..headers['content-type'] = 'application/json'
@@ -168,12 +171,15 @@ class ApiClient {
     if (auth && _tokens != null) request.headers['authorization'] = 'Bearer ${_tokens!.access}';
     if (profile != null) request.headers['x-active-profile'] = profile.header;
     if (idempotencyKey != null) request.headers['idempotency-key'] = idempotencyKey;
+    final watch = Stopwatch()..start();
     try {
       return await http.Response.fromStream(await _http.send(request).timeout(timeout));
-    } on TimeoutException {
-      throw const ApiException.network();
-    } on http.ClientException {
-      throw const ApiException.network();
+    } on TimeoutException catch (e) {
+      HttpLog.failure(method, request.url, e, requestId: requestId, elapsed: watch.elapsed);
+      throw ApiException.network(e);
+    } on http.ClientException catch (e) {
+      HttpLog.failure(method, request.url, e, requestId: requestId, elapsed: watch.elapsed);
+      throw ApiException.network(e);
     }
   }
 
@@ -210,10 +216,13 @@ class ApiClient {
       return (data: json, meta: const <String, dynamic>{});
     }
     final error = json is Map<String, dynamic> ? json['error'] : null;
-    if (error is Map<String, dynamic>) {
-      throw ApiException(response.statusCode, error['code'] as String? ?? 'UNKNOWN', error['message'] as String? ?? '', details: error['details']);
-    }
-    throw ApiException(response.statusCode, 'UNKNOWN', text);
+    final requestId = (error is Map<String, dynamic> ? error['requestId'] as String? : null) ?? response.headers['x-request-id'];
+    final exception = error is Map<String, dynamic>
+        ? ApiException(response.statusCode, error['code'] as String? ?? 'UNKNOWN', error['message'] as String? ?? '', details: error['details'], requestId: requestId)
+        : ApiException(response.statusCode, 'UNKNOWN', text, requestId: requestId);
+    final request = response.request;
+    if (request != null) HttpLog.apiError(request.method, request.url, exception.status, exception.code, exception.message, exception.details, requestId);
+    throw exception;
   }
 
   static dynamic _tryJson(String text) {
@@ -243,10 +252,12 @@ class ApiClient {
       final response = await _http.send(send).timeout(const Duration(seconds: 60));
       await response.stream.drain<void>();
       if (response.statusCode >= 300) throw ApiException(response.statusCode, 'UPLOAD_FAILED', 'Upload refused.');
-    } on TimeoutException {
-      throw const ApiException.network();
-    } on http.ClientException {
-      throw const ApiException.network();
+    } on TimeoutException catch (e) {
+      HttpLog.failure('PUT', target, e);
+      throw ApiException.network(e);
+    } on http.ClientException catch (e) {
+      HttpLog.failure('PUT', target, e);
+      throw ApiException.network(e);
     }
   }
 }

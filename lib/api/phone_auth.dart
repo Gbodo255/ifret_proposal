@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 
 import 'errors.dart';
+import 'http_log.dart';
 
 /// Preuve que le numéro reçoit bien les SMS. Firebase envoie le code, puis rend un jeton
 /// d'identité que le serveur vérifie (`POST /auth/phone/verify`) avant de donner son propre
@@ -75,6 +76,7 @@ class FirebasePhoneAuth implements PhoneAuth {
       error == null ? sent.complete() : sent.completeError(error);
     }
 
+    HttpLog.write('[SMS] demande de code Firebase pour $phone${resend ? ' (renvoi)' : ''}');
     await _auth.verifyPhoneNumber(
       phoneNumber: phone,
       forceResendingToken: _resendToken,
@@ -84,13 +86,15 @@ class FirebasePhoneAuth implements PhoneAuth {
         try {
           await _auth.signInWithCredential(credential);
           _auto.value = true;
-        } on FirebaseAuthException {
+        } on FirebaseAuthException catch (e) {
           // Rien de grave : l'utilisateur saisira le code reçu.
+          HttpLog.write('[SMS] connexion automatique refusée par Firebase · ${e.code}', [if (e.message != null) e.message!]);
         }
         done();
       },
       verificationFailed: (e) => done(_error(e)),
       codeSent: (verificationId, resendToken) {
+        HttpLog.write('[SMS] code envoyé par Firebase à $phone');
         _verificationId = verificationId;
         _resendToken = resendToken;
         done();
@@ -122,7 +126,12 @@ class FirebasePhoneAuth implements PhoneAuth {
     return _token = token;
   }
 
-  static ApiException _error(FirebaseAuthException e) => ApiException(
+  static ApiException _error(FirebaseAuthException e) {
+    HttpLog.write('[SMS] ⛔ Firebase · ${e.code}', [if (e.message != null) e.message!, if (e.stackTrace != null) '${e.stackTrace}']);
+    return _toApi(e);
+  }
+
+  static ApiException _toApi(FirebaseAuthException e) => ApiException(
         0,
         switch (e.code) {
           'invalid-verification-code' => 'SMS_INVALID_CODE',
