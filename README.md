@@ -38,7 +38,7 @@ Sous VS Code, les configurations « IFRET (debug) » et « IFRET (profile) » de
 | `ENV` | `local` (`http://10.0.2.2:3000`, serveur du PC vu depuis l'émulateur Android), `staging` (`https://api-staging.i-fret.com`) ou `prod` (`https://api.i-fret.com`). Une autre valeur arrête l'app au lancement avec un message clair. |
 | `API_BASE_URL` | Facultatif. Adresse imposée, sans `/api/v1`, qui remplace celle de `ENV` : `http://<IP du PC>:3000` sur un vrai téléphone, `http://localhost:3000` sur le simulateur iOS ou en web. |
 | `UPLOAD_HOST` | Local seulement, facultatif. Remplace l'hôte des liens d'envoi de fichiers, signés pour `minio:9000` ou `localhost:9000` : par exemple `10.0.2.2:9000` ou `<IP du PC>:9000`. |
-| `GOOGLE_MAPS_API_KEY` | Clé Google Maps côté client, lue par les builds natifs. Restreinte à « Maps SDK for Android » (paquet `com.ilt.ifret` + empreinte SHA-1) et « Maps SDK for iOS ». |
+| `GOOGLE_MAPS_ANDROID_KEY`, `GOOGLE_MAPS_IOS_KEY` | Clés Google Maps côté client (une par plateforme), utilisées par la carte et les suggestions d'adresses Google Places. Voir [la configuration Maps](docs/google-maps.md) pour les API et restrictions Android/iOS. |
 
 Pas dans `.env` : la configuration Firebase est dans `lib/firebase_options.dart` (générée par `flutterfire configure`, identifiants publics, commitée), et les clés FedaPay et KKiaPay restent sur le serveur.
 
@@ -86,8 +86,42 @@ La commande enregistre les apps `com.ilt.ifret` dans le projet si besoin, puis �
 Dans la console Firebase :
 
 - **Authentication → Méthode de connexion** : activer **Téléphone**. Ajouter des numéros de test (avec leur code) pour développer sans envoyer de vrais SMS.
-- **Android** : ajouter les empreintes SHA-1 et SHA-256 de l'app `com.ilt.ifret`. Celles du poste : `cd android && ./gradlew signingReport`. Celles de la Play Console (signature de l'app et clé d'importation) une fois la clé réinitialisée. Sans elles, Firebase refuse l'envoi du SMS.
+- **Android** : ajouter les empreintes SHA-1 et SHA-256 de l'app `com.ilt.ifret`. Pour la clé de release, créer le keystore et configurer `android/key.properties` comme décrit ci-dessous, puis lancer `cd android && ./gradlew signingReport`. Ajouter aussi les empreintes de signature de l'app et de la clé d'importation de la Play Console une fois configurées. Sans elles, Firebase refuse l'envoi du SMS.
 - **iOS** : envoyer la clé APNs (Paramètres du projet → Cloud Messaging), et ajouter dans `ios/Runner/Info.plist` le schéma d'URL « ID d'application encodé » (`app-1-…-ios-…`, affiché dans les paramètres de l'app iOS) pour la vérification reCAPTCHA de secours.
+
+### Signature Android release
+
+`SHA-6` n'est pas un format d'empreinte standard : Firebase demande SHA-1 et SHA-256. Ces empreintes sont calculées à partir du certificat de signature ; elles ne sont pas les clés du keystore.
+
+Depuis `ifret_proposal`, créer un keystore (conserver le mot de passe choisi en lieu sûr) :
+
+```sh
+keytool -genkeypair -v -keystore android/app/upload-keystore.jks \
+  -keyalg RSA -keysize 2048 -validity 10000 -alias upload
+```
+
+Créer `android/key.properties` localement, sans le commiter :
+
+```properties
+storePassword=LE_MOT_DE_PASSE_DU_KEYSTORE
+keyPassword=LE_MOT_DE_PASSE_DE_L_ALIAS
+keyAlias=upload
+storeFile=app/upload-keystore.jks
+```
+
+Le fichier est ignoré par Git, comme le keystore. Pour afficher les deux empreintes du certificat :
+
+```sh
+keytool -list -v -keystore android/app/upload-keystore.jks -alias upload
+```
+
+Ou pour voir les empreintes par variante Gradle, y compris `release` :
+
+```sh
+cd android && ./gradlew signingReport
+```
+
+Ne pas perdre le keystore : une mise à jour Android doit être signée avec la même clé, sauf si la signature est gérée par Google Play App Signing.
 
 Côté serveur (`ifret_backend_v2/.env`, jamais commité) : `FIREBASE_PROJECT_ID=ifret-39a7b`, `FIREBASE_CLIENT_EMAIL` et `FIREBASE_PRIVATE_KEY`, tirés d'une clé de compte de service (Paramètres du projet → Comptes de service → Générer une clé privée). Sans eux, le serveur ne peut pas vérifier les jetons Firebase : l'inscription et le mot de passe oublié échouent. Pour développer sans vrais SMS, utiliser les numéros de test Firebase (par exemple +229 01 62 60 13 09, code 142536).
 

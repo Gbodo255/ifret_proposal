@@ -1,3 +1,6 @@
+import java.io.FileInputStream
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // START: FlutterFire Configuration
@@ -25,8 +28,14 @@ fun dotEnv(name: String): String {
         ?: ""
 }
 
-val googleMapsApiKey = dotEnv("GOOGLE_MAPS_API_KEY").also {
-    if (it.isEmpty()) logger.warn("GOOGLE_MAPS_API_KEY absente de .env : la carte Google ne s'affichera pas.")
+val googleMapsApiKey = dotEnv("GOOGLE_MAPS_ANDROID_KEY").also {
+    if (it.isEmpty()) logger.warn("GOOGLE_MAPS_ANDROID_KEY absente de .env : la carte Google ne s'affichera pas.")
+}
+
+val signingProperties = Properties()
+val signingPropertiesFile = rootProject.file("key.properties")
+if (signingPropertiesFile.exists()) {
+    signingProperties.load(FileInputStream(signingPropertiesFile))
 }
 
 android {
@@ -55,11 +64,19 @@ android {
         manifestPlaceholders["googleMapsApiKey"] = googleMapsApiKey
     }
 
+    signingConfigs {
+        create("release") {
+            keyAlias = signingProperties.getProperty("keyAlias")
+            keyPassword = signingProperties.getProperty("keyPassword")
+            storeFile = signingProperties.getProperty("storeFile")?.let { rootProject.file(it) }
+            storePassword = signingProperties.getProperty("storePassword")
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
 }

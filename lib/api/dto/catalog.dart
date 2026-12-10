@@ -4,16 +4,18 @@ import 'common.dart';
 
 /// Catégorie de véhicule du catalogue (TRICYCLE, VAN, TRUCK_10T, SEMI_TRAILER).
 class VehicleCategoryDto {
-  const VehicleCategoryDto(this.id, this.code, this.maxPayloadKg, {this.requiresAnatt = false});
+  const VehicleCategoryDto(this.id, this.code, this.maxPayloadKg, {this.maxVolumeM3, this.requiresAnatt = false});
   final String id;
   final String code;
   final int maxPayloadKg;
+  final double? maxVolumeM3;
 
   /// Le véhicule doit avoir l'autorisation de l'ANaTT (gros porteurs).
   final bool requiresAnatt;
 
   factory VehicleCategoryDto.fromJson(Json j) =>
-      VehicleCategoryDto(j['id'] as String, j['code'] as String, (j['maxPayloadKg'] as num).toInt(), requiresAnatt: j['requiresAnatt'] as bool? ?? false);
+      VehicleCategoryDto(j['id'] as String, j['code'] as String, (j['maxPayloadKg'] as num).toInt(),
+          maxVolumeM3: (j['maxVolumeM3'] as num?)?.toDouble(), requiresAnatt: j['requiresAnatt'] as bool? ?? false);
 }
 
 /// Catégorie de marchandise (FOOD, MATERIALS…). `allowed` est faux pour une marchandise interdite.
@@ -28,13 +30,14 @@ class GoodsCategoryDto {
 
 /// Réglages de l'app (`GET /config`) dont le mobile se sert : opérateurs actifs et taux des frais de paiement.
 class AppConfigDto {
-  const AppConfigDto({required this.enabledOperators, required this.paymentFeeRate, this.supportPhone});
+  const AppConfigDto({required this.enabledOperators, required this.paymentFeeRate, this.maxScheduleDays, this.supportPhone});
 
   /// Clés de `mobileMoney` (mtn, moov, celtiis), dans l'ordre du serveur.
   final List<String> enabledOperators;
 
   /// Taux des frais de paiement que le serveur ajoute au montant (0,015) ; 0 s'il n'en ajoute pas.
   final double paymentFeeRate;
+  final int? maxScheduleDays;
 
   /// Numéro de l'assistance ILT (format international), s'il est configuré.
   final String? supportPhone;
@@ -42,6 +45,7 @@ class AppConfigDto {
   factory AppConfigDto.fromJson(Json j) => AppConfigDto(
         enabledOperators: [for (final o in (j['enabledOperators'] as List?) ?? const []) '$o'.toLowerCase()],
         paymentFeeRate: asDoubleOrNull(j['paymentFeeRate']) ?? 0,
+        maxScheduleDays: (j['maxScheduleDays'] as num?)?.toInt(),
         supportPhone: switch (j['supportPhone']) { final String p when p.trim().isNotEmpty => p.trim(), _ => null },
       );
 }

@@ -106,7 +106,7 @@ Les réglages se modifient dans `/parametres` du back-office (API : `/admin/sett
 Brancher le téléphone en USB, avec le débogage USB activé.
 
 Dans le `.env` de l'application, renseigner `ENV=local`, `API_BASE_URL=http://IP_PC:3000`,
-`UPLOAD_HOST=IP_PC:9000` et la clé client `GOOGLE_MAPS_API_KEY`.
+`UPLOAD_HOST=IP_PC:9000` et les clés client `GOOGLE_MAPS_ANDROID_KEY` et `GOOGLE_MAPS_IOS_KEY`.
 
 ```sh
 flutter devices

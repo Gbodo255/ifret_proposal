@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../../api/backend.dart' show MissionStatus;
+import '../../api/backend.dart' show MissionStatus, VehicleCategoryDto;
 import '../../data/store.dart';
 import '../../routes.dart';
 import '../../theme/tokens.dart';
@@ -14,9 +14,11 @@ import '../shared.dart';
 import 'course_live.dart';
 
 /// Ouvre une nouvelle demande, éventuellement avec un véhicule déjà choisi.
-void startRequest(BuildContext context, {Vehicle? vehicle}) {
+void startRequest(BuildContext context, {VehicleCategoryDto? vehicle}) {
   final store = context.store..newDraft();
-  if (vehicle != null) store.update(() => store.draft.vehicle = vehicle);
+  if (vehicle != null) {
+    store.update(() => store.draft.vehicleCategoryId = vehicle.id);
+  }
   context.go(R.cTrajet);
 }
 
@@ -227,35 +229,42 @@ class _Accueil extends StatelessWidget {
           (LucideIcons.mapPin, 'Adresses', () => context.go(R.cAdresses)),
           (LucideIcons.headset, 'Aide', () => context.go(R.cAide)),
         ]),
-        Column(
+        if (store.vehicleCategories.isNotEmpty) Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           spacing: 10,
           children: [
             Semantics(header: true, child: const Text('Envoyer avec', style: Ts.h2)),
-            Row(
-              spacing: 8,
-              children: [
-                for (final v in Vehicle.values)
-                  Expanded(
-                    child: InkWell(
-                      onTap: () => startRequest(context, vehicle: v),
-                      borderRadius: BorderRadius.circular(kRadius),
-                      child: Column(
-                        spacing: 4,
-                        children: [
-                          Container(
-                            height: 60,
-                            padding: const EdgeInsets.symmetric(horizontal: 6),
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(kRadius), border: Border.all(color: c.line, width: 1.5)),
-                            child: Image.asset(v.asset, fit: BoxFit.contain, excludeFromSemantics: true),
-                          ),
-                          Text(v.short, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, height: 16 / 12, fontWeight: FontWeight.w500)),
-                        ],
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                spacing: 8,
+                children: [
+                  for (final category in store.vehicleCategories)
+                    SizedBox(
+                      width: 82,
+                      child: InkWell(
+                        onTap: () => startRequest(context, vehicle: category),
+                        borderRadius: BorderRadius.circular(kRadius),
+                        child: Column(
+                          spacing: 4,
+                          children: [
+                            Container(
+                              height: 60,
+                              padding: const EdgeInsets.symmetric(horizontal: 6),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(kRadius), border: Border.all(color: c.line, width: 1.5)),
+                              child: switch (Vehicle.ofCode(category.code)) {
+                                final Vehicle v => Image.asset(v.asset, fit: BoxFit.contain, excludeFromSemantics: true),
+                                null => const Icon(LucideIcons.truck),
+                              },
+                            ),
+                            Text(Vehicle.ofCode(category.code)?.short ?? category.code.replaceAll('_', ' '), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, height: 16 / 12, fontWeight: FontWeight.w500)),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ],
         ),

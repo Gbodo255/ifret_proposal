@@ -174,16 +174,30 @@ extension AppStoreApi on AppStore {
   /// le serveur recalcule de toute façon le montant facturé.
   Future<void> _loadConfig() async {
     try {
-      final config = await _api.appConfig();
-      update(() {
-        final operators = config.enabledOperators.where(mobileMoney.containsKey).toList();
-        if (operators.isNotEmpty) enabledOperators = operators;
-        paymentFeeRate = config.paymentFeeRate;
-        supportPhone = config.supportPhone == null ? null : localPhone(config.supportPhone!);
-      });
+      await loadOrderConfig();
     } on ApiException {
       // Réglages indisponibles : estimation par défaut, tous les opérateurs.
     }
+  }
+
+  /// La création d'une demande doit disposer des réglages actuels du serveur.
+  Future<void> loadOrderConfig() async {
+    final config = await _api.appConfig();
+    update(() {
+      orderConfig = config;
+      enabledOperators = config.enabledOperators.where(mobileMoney.containsKey).toList();
+      paymentFeeRate = config.paymentFeeRate;
+      supportPhone = config.supportPhone == null ? null : localPhone(config.supportPhone!);
+    });
+  }
+
+  Future<void> loadOrderCatalog() async {
+    final vehicles = await _api.vehicleCategories();
+    final goods = await _api.goodsCategories();
+    update(() {
+      vehicleCategories = vehicles;
+      goodsCategories = goods;
+    });
   }
 
   // ───────────── Compte ─────────────
@@ -304,13 +318,22 @@ extension AppStoreApi on AppStore {
   }
 
   Future<void> _priceDraft({String? promoCode}) async {
-    await _loadCatalog();
     final d = draft;
+    final revision = ++d.revision;
+    void checkDraft() {
+      if (!identical(draft, d) || d.revision != revision) {
+        throw const ApiException(409, 'DRAFT_CHANGED', 'The draft changed while pricing.');
+      }
+    }
+
+    await loadOrderCatalog();
+    await loadOrderConfig();
+    checkDraft();
     final (pickup, dropoff) = (d.pickup, d.dropoff);
     if (pickup == null || dropoff == null) throw const ApiException(0, 'VALIDATION_FAILED', 'Pickup and dropoff are required.');
-    final goods = goodsCategories.where((g) => g.code == goodsCodes[d.category]).firstOrNull;
-    final category = vehicleCategories.where((c) => c.code == d.vehicle.code).firstOrNull;
-    if (goods == null) throw const ApiException(0, 'PRICING_NOT_AVAILABLE', 'Unknown goods category.');
+    final goods = goodsCategories.where((g) => g.id == d.goodsCategoryId && g.allowed).firstOrNull;
+    final category = vehicleCategories.where((c) => c.id == d.vehicleCategoryId).firstOrNull;
+    if (goods == null || category == null) throw const ApiException(0, 'VALIDATION_FAILED', 'Goods and vehicle categories are required.');
     final quote = await _api.quote(
       pickup: LatLng(pickup.lat, pickup.lng),
       dropoff: LatLng(dropoff.lat, dropoff.lng),
@@ -322,9 +345,10 @@ extension AppStoreApi on AppStore {
       fragile: d.fragile,
       handling: d.handling,
       scheduledAt: d.scheduled,
-      vehicleCategoryId: category?.id,
+      vehicleCategoryId: category.id,
       promoCode: promoCode ?? d.promoCode,
     );
+    checkDraft();
     update(() {
       d
         ..quote = quote
@@ -432,6 +456,7 @@ extension on AppStore {
   /// Oublie le compte (déconnexion, session expirée).
   void _clearAccount() {
     _stopListening();
+    orderConfig = null;
     realtime?.disconnect();
     courses.clear();
     online = false;

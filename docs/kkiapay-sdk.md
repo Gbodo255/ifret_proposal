@@ -24,6 +24,9 @@ Notes :
 - `phone` : le serveur donne le format international (+229…) ; le widget accepte les chiffres seuls
   (`22901…`), à retirer du « + » si le pré-remplissage ne se fait pas.
 - Dépendances tirées : `webview_flutter` (Android minSdk 24, celui du projet), `stacked`, `url_launcher`.
+- Le plugin KKiaPay 1.3.4 fixe `compileSdk` à 34, mais sa dépendance WebView exige 36.
+  `android/build.gradle.kts` fixe donc la compilation de ce plugin à API 36 via `finalizeDsl`,
+  sans modifier le cache Pub, `minSdk` ni `targetSdk`.
 - En test (`inTest`), ne pas ouvrir la WebView : simuler le `callback`.
 - Repli si le SDK posait problème : une `WebView` sur `https://widget-v3.kkiapay.me` avec les mêmes paramètres
   en query (voir `Utils.getUrl` du paquet) et un canal JavaScript `SDK_CHANNEL`.

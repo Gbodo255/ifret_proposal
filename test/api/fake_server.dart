@@ -3,12 +3,13 @@
 // Chaque domaine enregistre ses routes : `server.on('GET', r'missions/[^/]+', (r, m) => server.ok({...}))`.
 // La dernière route enregistrée gagne : un test peut ainsi remplacer une réponse par défaut.
 import 'dart:convert';
+import 'dart:async';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:ifret/api/backend.dart';
 
-typedef FakeHandler = Object? Function(http.Request request, RegExpMatch match);
+typedef FakeHandler = FutureOr<Object?> Function(http.Request request, RegExpMatch match);
 
 Map<String, Object?> fakeMe({required String profile, String? carrierStatus, String id = 'u1'}) => {
       'id': id,
@@ -82,7 +83,7 @@ class FakeServer {
       if (method != r.method) continue;
       final match = pattern.firstMatch(path);
       if (match == null) continue;
-      final result = handler(r, match);
+      final result = await handler(r, match);
       return switch (result) {
         FakeError(:final status, :final code, :final details) => _json({'error': {'code': code, 'message': code, 'details': details}}, status),
         FakePage(:final data, :final meta) => _json({'data': data, 'meta': meta}, 200),

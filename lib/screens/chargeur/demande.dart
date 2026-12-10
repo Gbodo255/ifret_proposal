@@ -2,9 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../../api/backend.dart' show ApiException, MissionStatus, PaymentPurpose;
+import '../../api/backend.dart' show ApiException, GoodsCategoryDto, LatLng, MissionStatus, PaymentPurpose, VehicleCategoryDto;
 import '../../data/store.dart';
 import '../../routes.dart';
+import '../../services/polyline.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/brand.dart';
 import '../../widgets/extras.dart';
@@ -36,6 +37,56 @@ class _Error extends StatelessWidget {
       );
 }
 
+String _goodsName(GoodsCategoryDto category) =>
+    goodsCodes.entries.where((entry) => entry.value == category.code).firstOrNull?.key ?? category.code.replaceAll('_', ' ');
+
+String _vehicleName(VehicleCategoryDto category) => Vehicle.ofCode(category.code)?.name ?? category.code.replaceAll('_', ' ');
+
+Widget _vehicleImage(VehicleCategoryDto category, {double width = 96, double height = 72}) {
+  final vehicle = Vehicle.ofCode(category.code);
+  return vehicle == null
+      ? SizedBox(width: width, height: height, child: const Icon(LucideIcons.truck))
+      : VehicleImg(vehicle, width: width, height: height, imageWidth: width);
+}
+
+class _CatalogGate extends StatefulWidget {
+  const _CatalogGate({required this.builder});
+  final WidgetBuilder builder;
+
+  @override
+  State<_CatalogGate> createState() => _CatalogGateState();
+}
+
+class _CatalogGateState extends State<_CatalogGate> {
+  Future<void>? _loading;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _loading ??= context.store.loadOrderCatalog();
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<void>(
+        future: _loading,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done) {
+            return const Screen(top: TopBar('Nouvelle demande'), children: [SkeletonList()]);
+          }
+          if (snapshot.hasError) {
+            final error = snapshot.error;
+            final message = error is ApiException ? error.userMessage : 'Le catalogue ne peut pas être chargé. Réessaie.';
+            return Screen(
+              top: const TopBar('Nouvelle demande'),
+              foot: [Cta('Réessayer', onTap: () => setState(() => _loading = context.store.loadOrderCatalog()))],
+              children: [_Error(message)],
+            );
+          }
+          return widget.builder(context);
+        },
+      );
+}
+
 /// Étape 1 : trajet, sur la carte.
 class TrajetScreen extends StatefulWidget {
   const TrajetScreen({super.key});
@@ -46,12 +97,77 @@ class TrajetScreen extends StatefulWidget {
 
 class _TrajetScreenState extends State<TrajetScreen> {
   bool _tried = false;
+  bool _started = false;
+  bool _loading = false;
+  int _request = 0;
+  String? _routeError;
+  List<Place> _route = const [];
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _calculateRoute();
+    });
+  }
+
+  Future<void> _calculateRoute() async {
+    final store = context.store;
+    final draft = store.draft;
+    final pickup = draft.pickup, dropoff = draft.dropoff;
+    final request = ++_request;
+    store.update(() => draft.route = null);
+    setState(() {
+      _route = const [];
+      _routeError = null;
+      _loading = pickup != null && dropoff != null;
+    });
+    if (pickup == null || dropoff == null) return;
+    try {
+      final result = await store.api.drivingRoute(LatLng(pickup.lat, pickup.lng), LatLng(dropoff.lat, dropoff.lng));
+      final points = decodePolyline(result.polyline);
+      if (points.length < 2 || points.any((p) => !p.lat.isFinite || !p.lng.isFinite || p.lat.abs() > 90 || p.lng.abs() > 180)) {
+        throw const ApiException(502, 'ROUTE_INVALID', 'Invalid route polyline.');
+      }
+      if (!mounted || request != _request || store.draft != draft || draft.pickup != pickup || draft.dropoff != dropoff) return;
+      store.update(() => draft.route = result);
+      setState(() {
+        _route = points;
+        _loading = false;
+      });
+    } on ApiException catch (error) {
+      if (!mounted || request != _request || store.draft != draft || draft.pickup != pickup || draft.dropoff != dropoff) return;
+      setState(() {
+        _loading = false;
+        _routeError = switch (error.code) {
+          'PROVIDER_UNAVAILABLE' || 'ROUTE_INVALID' => 'L’itinéraire routier est indisponible. Réessaie.',
+          _ => error.userMessage,
+        };
+      });
+    }
+  }
+
+  void _changePlace(AppStore store, Place picked, {required bool dropoff}) {
+    store.update(() {
+      final draft = store.draft;
+      if (dropoff) {
+        draft.dropoff = picked;
+      } else {
+        draft.pickup = picked;
+      }
+      draft
+        ..route = null
+        ..invalidateQuote();
+    });
+    _calculateRoute();
+  }
 
   String? _error(Draft d) {
     final (pickup, dropoff) = (d.pickup, d.dropoff);
     if (pickup == null) return 'Choisis le lieu de chargement.';
     if (dropoff == null) return 'Choisis le lieu de livraison.';
-    if (pickup.distanceTo(dropoff) < .2) return 'Le chargement et la livraison sont au même endroit.';
     return null;
   }
 
@@ -63,7 +179,7 @@ class _TrajetScreenState extends State<TrajetScreen> {
 
     Future<void> choose({required bool dropoff}) async {
       final picked = await pickPlace(context, title: dropoff ? 'Lieu de livraison' : 'Lieu de chargement', initial: dropoff ? draft.dropoff : draft.pickup);
-      if (picked != null) store.update(() => dropoff ? draft.dropoff = picked : draft.pickup = picked);
+      if (picked != null && context.mounted) _changePlace(store, picked, dropoff: dropoff);
     }
 
     Widget place(String label, Place? p, {required bool dropoff}) => FieldBox(
@@ -90,11 +206,13 @@ class _TrajetScreenState extends State<TrajetScreen> {
       mapFraction: .46,
       pickup: draft.pickup,
       dropoff: draft.dropoff,
+      route: _route,
+      showFallbackLine: false,
       overlay: [IconBtn(LucideIcons.x, label: 'Fermer', tone: IbTone.floating, onTap: () => Navigator.maybePop(context))],
       foot: [
         Cta(
           'Continuer',
-          onTap: () {
+          onTap: _loading || (_error(draft) == null && draft.route == null) ? null : () {
             setState(() => _tried = true);
             if (_error(draft) == null) context.go(R.cMarchandise);
           },
@@ -123,10 +241,7 @@ class _TrajetScreenState extends State<TrajetScreen> {
                   icon: LucideIcons.mapPin,
                   height: 32,
                   // Une adresse enregistrée connaît déjà son usage : chargement ou livraison.
-                  onTap: () => store.update(() {
-                    final p = Place(a.label, a.place.detail, a.place.lat, a.place.lng);
-                    a.kind == AddressKind.pickup ? draft.pickup = p : draft.dropoff = p;
-                  }),
+                  onTap: () => _changePlace(store, Place(a.label, a.place.detail, a.place.lat, a.place.lng), dropoff: a.kind == AddressKind.dropoff),
                 ),
             ],
           ),
@@ -135,9 +250,13 @@ class _TrajetScreenState extends State<TrajetScreen> {
           spacing: 12,
           children: [
             const Sub('Distance estimée'),
-            Flexible(child: Text(draft.pickup == null || draft.dropoff == null ? '—' : '${draft.km} km · ${draft.duration}', style: Ts.b)),
+            Flexible(child: Text(_loading ? 'Calcul en cours…' : draft.route == null ? '—' : '${draft.routeDistance} · ${draft.routeDuration}', style: Ts.b)),
           ],
         ),
+        if (_routeError != null) ...[
+          _Error(_routeError!),
+          LinkBtn('Réessayer le calcul', onTap: _calculateRoute),
+        ],
       ],
     );
   }
@@ -152,7 +271,6 @@ class MarchandiseScreen extends StatefulWidget {
 }
 
 class _MarchandiseScreenState extends State<MarchandiseScreen> {
-  static const _categories = ['Alimentaire', 'Matériaux', 'Électroménager', 'Textile', 'Mobilier', 'Autre'];
   final _amount = TextEditingController();
   bool _tried = false;
   bool _filled = false;
@@ -163,7 +281,7 @@ class _MarchandiseScreenState extends State<MarchandiseScreen> {
     if (_filled) return;
     _filled = true;
     final d = context.store.draft;
-    _amount.text = '${d.byWeight ? d.kg : d.m3}';
+    _amount.text = d.byWeight ? '${d.kg}' : d.m3.toString().replaceAll('.', ',');
   }
 
   @override
@@ -173,21 +291,34 @@ class _MarchandiseScreenState extends State<MarchandiseScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => _CatalogGate(builder: _buildForm);
+
+  Widget _buildForm(BuildContext context) {
     final c = context.c;
     final store = context.store;
     final d = store.draft;
     final value = d.byWeight ? d.kg : d.m3;
     final step = d.byWeight ? 500 : 5;
     final presets = d.byWeight ? const [1000, 5000, 8000, 10000, 20000] : const [5, 20, 40, 60, 90];
-    void set(int v) => store.update(() => d.byWeight ? d.kg = v : d.m3 = v);
+    void set(num v) => store.update(() {
+      if (d.byWeight) {
+        d.kg = v.toInt();
+      } else {
+        d.m3 = v.toDouble();
+      }
+      d.invalidateQuote();
+    });
     // Boutons et raccourcis : le champ reprend la nouvelle valeur.
-    void pick(int v) {
+    void pick(num v) {
       _amount.text = '$v';
       set(v);
     }
 
-    final error = !_tried || value > 0 ? null : (d.byWeight ? 'Indique le poids de ta marchandise.' : 'Indique le volume de ta marchandise.');
+    final invalid = value <= 0 || value > (d.byWeight ? 100000 : 9999);
+    final error = !_tried || !invalid ? null : value <= 0
+        ? (d.byWeight ? 'Indique le poids de ta marchandise.' : 'Indique le volume de ta marchandise.')
+        : 'La quantité dépasse la limite autorisée.';
+    final category = store.goodsCategories.where((g) => g.id == d.goodsCategoryId && g.allowed).firstOrNull;
 
     return Screen(
       top: const TopBar('Nouvelle demande'),
@@ -199,16 +330,33 @@ class _MarchandiseScreenState extends State<MarchandiseScreen> {
           'Continuer',
           onTap: () {
             setState(() => _tried = true);
-            if (value <= 0) return;
-            // Le véhicule conseillé est présélectionné selon le poids.
-            if (d.byWeight) store.update(() => d.vehicle = Vehicle.forWeight(d.kg));
+            if (invalid || category == null) return;
             context.go(R.cVehicule);
           },
         ),
       ],
       children: [
         Semantics(header: true, child: const Text('Qu’est-ce qu’on transporte ?', style: Ts.h1)),
-        PillWrap(options: _categories, isOn: (o) => o == d.category, onPick: (o) => store.update(() => d.category = o)),
+        if (store.goodsCategories.isEmpty)
+          const _Error('Aucune catégorie de marchandise n’est disponible.')
+        else
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final goods in store.goodsCategories)
+                Pill(
+                  goods.allowed ? _goodsName(goods) : '${_goodsName(goods)} · interdit',
+                  selected: goods.id == d.goodsCategoryId,
+                  onTap: goods.allowed ? () => store.update(() {
+                    d.goodsCategoryId = goods.id;
+                    d.category = _goodsName(goods);
+                    d.invalidateQuote();
+                  }) : null,
+                ),
+            ],
+          ),
+        if (_tried && category == null) const _Error('Choisis une catégorie de marchandise autorisée.'),
         AppCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -219,8 +367,11 @@ class _MarchandiseScreenState extends State<MarchandiseScreen> {
                 children: [
                   Expanded(child: Text(d.byWeight ? 'Poids estimé' : 'Volume estimé', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600))),
                   Seg(options: const ['Poids', 'Volume'], value: d.byWeight ? 'Poids' : 'Volume', onChanged: (o) {
-                    store.update(() => d.byWeight = o == 'Poids');
-                    _amount.text = '${d.byWeight ? d.kg : d.m3}';
+                    store.update(() {
+                      d.byWeight = o == 'Poids';
+                      d.invalidateQuote();
+                    });
+                    _amount.text = d.byWeight ? '${d.kg}' : d.m3.toString().replaceAll('.', ',');
                   }),
                 ],
               ),
@@ -245,9 +396,12 @@ class _MarchandiseScreenState extends State<MarchandiseScreen> {
                             child: TextField(
                               controller: _amount,
                               textAlign: TextAlign.center,
-                              keyboardType: TextInputType.number,
-                              inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(d.byWeight ? 5 : 3)],
-                              onChanged: (v) => set(int.tryParse(v) ?? 0),
+                              keyboardType: TextInputType.numberWithOptions(decimal: !d.byWeight),
+                              inputFormatters: d.byWeight
+                                  ? [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)]
+                                  : [TextInputFormatter.withFunction((oldValue, newValue) =>
+                                      RegExp(r'^\d{0,4}([.,]\d{0,2})?$').hasMatch(newValue.text) ? newValue : oldValue)],
+                              onChanged: (v) => set(d.byWeight ? int.tryParse(v) ?? 0 : double.tryParse(v.replaceAll(',', '.')) ?? 0),
                               style: Ts.num(30).copyWith(color: c.ink),
                               decoration: InputDecoration.collapsed(hintText: '0', hintStyle: Ts.num(30).copyWith(color: c.lineStrong)),
                             ),
@@ -272,12 +426,18 @@ class _MarchandiseScreenState extends State<MarchandiseScreen> {
             ],
           ),
         ),
-        QuantityStepper(label: 'Nombre de colis', value: d.parcels, onChanged: (v) => store.update(() => d.parcels = v)),
+        QuantityStepper(label: 'Nombre de colis', value: d.parcels, max: 10000, onChanged: (v) => store.update(() {
+          d.parcels = v;
+          d.invalidateQuote();
+        })),
         IfCheckbox(
           label: 'Marchandise fragile',
           description: 'Le transporteur est prévenu de manipuler avec soin.',
           value: d.fragile,
-          onChanged: (v) => store.update(() => d.fragile = v),
+          onChanged: (v) => store.update(() {
+            d.fragile = v;
+            d.invalidateQuote();
+          }),
         ),
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -292,10 +452,10 @@ class _MarchandiseScreenState extends State<MarchandiseScreen> {
                     children: [Text('Photos de la marchandise', style: Ts.b), Lab('Utiles au transporteur et en cas de litige')],
                   ),
                 ),
-                Tag('${d.photos.length} sur 6', tone: Tone.neutral),
+                Tag('${d.photos.length} sur 4', tone: Tone.neutral),
               ],
             ),
-            PhotoStrip(d.photos, onChanged: () => store.update(() {})),
+            PhotoStrip(d.photos, max: 4, onChanged: () => store.update(d.invalidateQuote)),
           ],
         ),
       ],
@@ -308,46 +468,52 @@ class VehiculeScreen extends StatelessWidget {
   const VehiculeScreen({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => _CatalogGate(builder: _buildForm);
+
+  Widget _buildForm(BuildContext context) {
     final store = context.store;
     final d = store.draft;
-    final suggested = d.byWeight ? Vehicle.forWeight(d.kg) : null;
-    final tooHeavy = d.byWeight && d.kg > d.vehicle.maxKg;
+    final selected = store.vehicleCategories.where((v) => v.id == d.vehicleCategoryId).firstOrNull;
+    final tooLarge = selected != null &&
+        (d.byWeight ? d.kg > selected.maxPayloadKg : selected.maxVolumeM3 != null && d.m3 > selected.maxVolumeM3!);
     return Screen(
       top: const TopBar('Nouvelle demande'),
       steps: const StepHeader(3, 5, 'Véhicule'),
       padding: const EdgeInsets.all(16),
       gap: 12,
-      foot: [Cta('Continuer', onTap: tooHeavy ? null : () => context.go(R.cDetails))],
+      foot: [Cta('Continuer', onTap: selected == null || tooLarge ? null : () => context.go(R.cDetails))],
       children: [
         Heading(
           'Quel véhicule ?',
-          sub: suggested == null ? 'Choisis le véhicule adapté à ton volume.' : 'Pour ${d.load} de ${d.category.toLowerCase()}, on te conseille : ${suggested.name.toLowerCase()}.',
+          sub: 'Choisis un véhicule adapté à ta marchandise.',
         ),
-        for (final v in Vehicle.values)
+        if (store.vehicleCategories.isEmpty) const _Error('Aucun véhicule n’est disponible.'),
+        for (final v in store.vehicleCategories)
           Opt(
-            selected: v == d.vehicle,
-            onTap: () => store.update(() => d.vehicle = v),
+            selected: v.id == d.vehicleCategoryId,
+            onTap: () => store.update(() {
+              d.vehicleCategoryId = v.id;
+              d.invalidateQuote();
+            }),
             child: Row(
               spacing: 12,
               children: [
-                VehicleImg(v, imageWidth: 88),
+                _vehicleImage(v, width: 88),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     spacing: 2,
                     children: [
-                      Text(v.name, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-                      Lab(v.capacity),
-                      if (v == suggested) const Padding(padding: EdgeInsets.only(top: 4), child: Tag('Conseillé', height: 22)),
+                      Text(_vehicleName(v), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                      Lab('Jusqu’à ${formatNumber(v.maxPayloadKg)} kg${v.maxVolumeM3 == null ? '' : ' · ${v.maxVolumeM3!.toStringAsFixed(v.maxVolumeM3! % 1 == 0 ? 0 : 1)} m³'}'),
                     ],
                   ),
                 ),
-                Rad(v == d.vehicle),
+                Rad(v.id == d.vehicleCategoryId),
               ],
             ),
           ),
-        if (tooHeavy) _Error('${d.vehicle.name} : trop petit pour ${d.load}. Choisis un véhicule plus grand.'),
+        if (tooLarge) _Error('${_vehicleName(selected)} : trop petit pour ${d.load}. Choisis un véhicule plus grand.'),
       ],
     );
   }
@@ -367,13 +533,35 @@ class _DetailsScreenState extends State<DetailsScreen> {
   /// Date puis heure du départ. Fermer l'une des deux fenêtres ne change rien.
   Future<void> _schedule() async {
     final store = context.store;
+    try {
+      await store.loadOrderConfig();
+    } on ApiException catch (error) {
+      if (mounted) toast(context, error.userMessage);
+      return;
+    }
+    if (!mounted) return;
     final now = DateTime.now();
-    final current = store.draft.scheduled ?? now.add(const Duration(days: 1));
-    final day = await showDatePicker(context: context, initialDate: current, firstDate: now, lastDate: now.add(const Duration(days: 60)), helpText: 'Jour du chargement');
+    final maxDays = store.orderConfig?.maxScheduleDays;
+    if (maxDays == null || maxDays <= 0) {
+      toast(context, 'La programmation n’est pas disponible pour le moment.');
+      return;
+    }
+    final last = now.add(Duration(days: maxDays));
+    final previous = store.draft.scheduled;
+    final current = previous != null && previous.isAfter(now) && previous.isBefore(last) ? previous : now;
+    final day = await showDatePicker(context: context, initialDate: current, firstDate: now, lastDate: last, helpText: 'Jour du chargement');
     if (day == null || !mounted) return;
-    final time = await showTimePicker(context: context, initialTime: TimeOfDay(hour: store.draft.scheduled?.hour ?? 8, minute: store.draft.scheduled?.minute ?? 30), helpText: 'Heure du chargement');
-    if (time == null) return;
-    store.update(() => store.draft.scheduled = DateTime(day.year, day.month, day.day, time.hour, time.minute));
+    final time = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(current), helpText: 'Heure du chargement');
+    if (time == null || !mounted) return;
+    final chosen = DateTime(day.year, day.month, day.day, time.hour, time.minute);
+    if (!chosen.isAfter(DateTime.now()) || chosen.isAfter(last)) {
+      toast(context, 'Choisis une date future dans la période autorisée.');
+      return;
+    }
+    store.update(() {
+      store.draft.scheduled = chosen;
+      store.draft.invalidateQuote();
+    });
   }
 
   @override
@@ -426,7 +614,10 @@ class _DetailsScreenState extends State<DetailsScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: 10,
             children: [
-              when(now: true, icon: LucideIcons.clock, label: 'Maintenant', sub: 'Dès qu’un transporteur accepte', onTap: () => store.update(() => d.scheduled = null)),
+              when(now: true, icon: LucideIcons.clock, label: 'Maintenant', sub: 'Dès qu’un transporteur accepte', onTap: () => store.update(() {
+                d.scheduled = null;
+                d.invalidateQuote();
+              })),
               when(
                 now: false,
                 icon: LucideIcons.calendar,
@@ -444,20 +635,29 @@ class _DetailsScreenState extends State<DetailsScreen> {
           icon: LucideIcons.user,
           autofillHints: const [AutofillHints.name],
           error: _tried ? nameError : null,
-          onChanged: (v) => setState(() => d.recipientName = v),
+          onChanged: (v) => setState(() {
+            d.recipientName = v;
+            d.invalidateQuote();
+          }),
         ),
         PhoneField(
           label: 'Numéro',
           initialValue: d.recipientPhone,
           hint: 'Il reçoit par SMS le lien de suivi et son code de livraison.',
           error: _tried ? numberError : null,
-          onChanged: (v) => setState(() => d.recipientPhone = v),
+          onChanged: (v) => setState(() {
+            d.recipientPhone = v;
+            d.invalidateQuote();
+          }),
         ),
         IfCheckbox(
           label: 'Besoin de manutention',
           description: 'Aide au chargement ou au déchargement.',
           value: d.handling,
-          onChanged: (v) => store.update(() => d.handling = v),
+          onChanged: (v) => store.update(() {
+            d.handling = v;
+            d.invalidateQuote();
+          }),
         ),
       ],
     );
@@ -465,8 +665,15 @@ class _DetailsScreenState extends State<DetailsScreen> {
 }
 
 /// Étape 5 : fourchette de prix, acompte et récapitulatif.
-class RecapScreen extends StatelessWidget {
+class RecapScreen extends StatefulWidget {
   const RecapScreen({super.key});
+
+  @override
+  State<RecapScreen> createState() => _RecapScreenState();
+}
+
+class _RecapScreenState extends State<RecapScreen> {
+  bool _pricing = false;
 
   /// Code promo : la demande est rechiffrée avec lui ; refusé, le prix reste celui d'avant.
   Future<void> _promo(BuildContext context) async {
@@ -500,26 +707,33 @@ class RecapScreen extends StatelessWidget {
       ),
     );
     if (entered == null || !context.mounted) return;
-    final previous = store.draft.quote;
+    setState(() => _pricing = true);
     try {
       await store.priceDraft(promoCode: entered);
       if (context.mounted && entered.isNotEmpty) toast(context, 'Code $entered appliqué');
     } on ApiException catch (e) {
-      store.update(() => store.draft.quote = previous);
       if (context.mounted) toast(context, e.userMessage);
+    } finally {
+      if (mounted) setState(() => _pricing = false);
     }
   }
 
   /// Véhicule conseillé par le serveur : la demande est rechiffrée avec lui.
-  Future<void> _useSuggested(BuildContext context, Vehicle v) async {
+  Future<void> _useSuggested(BuildContext context, VehicleCategoryDto v) async {
     final store = context.store;
-    final previous = store.draft.vehicle;
-    store.update(() => store.draft.vehicle = v);
+    final draft = store.draft;
+    final previous = draft.vehicleCategoryId;
+    setState(() => _pricing = true);
+    store.update(() => draft.vehicleCategoryId = v.id);
     try {
       await store.priceDraft();
     } on ApiException catch (e) {
-      store.update(() => store.draft.vehicle = previous);
+      if (e.code != 'DRAFT_CHANGED' && identical(store.draft, draft)) {
+        store.update(() => draft.vehicleCategoryId = previous);
+      }
       if (context.mounted) toast(context, e.userMessage);
+    } finally {
+      if (mounted) setState(() => _pricing = false);
     }
   }
 
@@ -527,8 +741,16 @@ class RecapScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final store = context.store;
     final d = store.draft;
+    final quote = d.quote;
+    final vehicle = store.vehicleCategories.where((v) => v.id == d.vehicleCategoryId).firstOrNull;
+    if (quote == null || vehicle == null) {
+      return Screen(
+        top: const TopBar('Nouvelle demande'),
+        children: const [_Error('Le devis n’est pas disponible. Reviens à l’étape précédente pour le calculer.')],
+      );
+    }
     final suggestedCode = d.quote?.suggestedCode;
-    final suggested = suggestedCode == null ? null : Vehicle.ofCode(suggestedCode);
+    final suggested = store.vehicleCategories.where((v) => v.code == suggestedCode).firstOrNull;
     final l10n = MaterialLocalizations.of(context);
     final when = d.scheduled == null ? 'maintenant' : '${l10n.formatMediumDate(d.scheduled!)}, ${l10n.formatTimeOfDay(TimeOfDay.fromDateTime(d.scheduled!), alwaysUse24HourFormat: true)}';
     return Screen(
@@ -536,7 +758,21 @@ class RecapScreen extends StatelessWidget {
       steps: const StepHeader(5, 5, 'Prix'),
       padding: const EdgeInsets.all(16),
       gap: 12,
-      foot: [Cta('Confirmer et payer l’acompte', onTap: () => context.go(R.cPaiement))],
+      foot: [
+        if (quote.depositAmount > 0)
+          Cta('Confirmer et payer l’acompte', onTap: _pricing ? null : () => context.go(R.cPaiement))
+        else
+          AsyncCta('Confirmer la demande', enabled: !_pricing, action: () async {
+            final course = await store.orderDraft();
+            if (!context.mounted) return;
+            if (course.serverStatus == MissionStatus.pendingDeposit) {
+              context.go(R.cPaiement);
+            } else {
+              store.resetDraft();
+              Navigator.pushNamedAndRemoveUntil(context, R.cRecherche, ModalRoute.withName(R.c), arguments: course.id);
+            }
+          }),
+      ],
       children: [
         AppCard(
           tone: CardTone.yellow,
@@ -547,7 +783,7 @@ class RecapScreen extends StatelessWidget {
             children: [
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [const Flexible(child: Text('Prix estimé de ta course', style: Ts.small)), Tag('${d.km} km', tone: Tone.dark)],
+                children: [const Flexible(child: Text('Prix estimé de ta course', style: Ts.small)), Tag(d.distance, tone: Tone.dark)],
               ),
               LayoutBuilder(
                 builder: (context, box) {
@@ -582,7 +818,7 @@ class RecapScreen extends StatelessWidget {
                     const Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [Text('Acompte à payer', style: Ts.b), Lab('50 % maintenant · le solde à l’arrivée')],
+                        children: [Text('Acompte à payer', style: Ts.b), Lab('Le solde se paie à l’arrivée')],
                       ),
                     ),
                     Text(money(d.deposit), style: Ts.num(17)),
@@ -599,16 +835,17 @@ class RecapScreen extends StatelessWidget {
                       style: Ts.small.copyWith(fontWeight: FontWeight.w600),
                     ),
                   ),
-                  TextLink(d.promoCode.isEmpty ? 'Ajouter' : 'Modifier', onTap: () => _promo(context)),
+                  TextLink(d.promoCode.isEmpty ? 'Ajouter' : 'Modifier', onTap: _pricing ? null : () => _promo(context)),
                 ],
               ),
-              if (suggested != null && suggested != d.vehicle)
+              Kv('Total estimé', money(quote.totalAmount), muted: false),
+              if (suggested != null && suggested.id != vehicle.id)
                 Row(
                   spacing: 8,
                   children: [
                     const Icon(LucideIcons.truck, size: 16),
-                    Expanded(child: Text('ILT conseille : ${suggested.name.toLowerCase()}', style: Ts.small.copyWith(fontWeight: FontWeight.w600))),
-                    TextLink('Choisir', onTap: () => _useSuggested(context, suggested)),
+                    Expanded(child: Text('ILT conseille : ${_vehicleName(suggested).toLowerCase()}', style: Ts.small.copyWith(fontWeight: FontWeight.w600))),
+                    TextLink('Choisir', onTap: _pricing ? null : () => _useSuggested(context, suggested)),
                   ],
                 ),
               Row(
@@ -616,7 +853,7 @@ class RecapScreen extends StatelessWidget {
                 spacing: 8,
                 children: [
                   const Padding(padding: EdgeInsets.only(top: 1), child: Icon(LucideIcons.info, size: 14)),
-                  const Expanded(child: Text('Le prix final dépend des frais imprévus validés par ILT. Frais de paiement en sus.', style: Ts.lab)),
+                  const Expanded(child: Text('Le prix final dépend des frais imprévus validés par ILT. Des frais de paiement peuvent s’ajouter.', style: Ts.lab)),
                 ],
               ),
             ],
@@ -627,17 +864,17 @@ class RecapScreen extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: 14,
             children: [
-              RoutePoints(fromLabel: 'Chargement · $when', from: d.pickup?.name ?? '—', toLabel: 'Livraison · ${d.km} km', to: d.dropoff?.name ?? '—'),
+              RoutePoints(fromLabel: 'Chargement · $when', from: d.pickup?.name ?? '—', toLabel: 'Livraison · ${d.distance}', to: d.dropoff?.name ?? '—'),
               const Hr(),
               Row(
                 spacing: 12,
                 children: [
-                  VehicleImg(d.vehicle, width: 84, height: 60, imageWidth: 80),
+                  _vehicleImage(vehicle, width: 84, height: 60),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(d.vehicle.name, style: Ts.b),
+                        Text(_vehicleName(vehicle), style: Ts.b),
                         Lab(d.cargo + (d.fragile ? ' · fragile' : '')),
                         Lab('Pour ${d.recipientName} · ${d.handling ? 'avec' : 'sans'} manutention'),
                       ],
@@ -669,6 +906,18 @@ class _PaiementScreenState extends State<PaiementScreen> with PayerHolder {
   @override
   Widget build(BuildContext context) {
     final store = context.store;
+    if (store.draft.quote == null || store.orderConfig == null) {
+      return const Screen(
+        top: TopBar('Payer l’acompte'),
+        children: [_Error('Le devis ou les réglages de paiement ne sont pas disponibles. Reviens à l’étape précédente.')],
+      );
+    }
+    if (store.enabledOperators.isEmpty) {
+      return const Screen(
+        top: TopBar('Payer l’acompte'),
+        children: [_Error('Aucun moyen de paiement n’est disponible pour le moment.')],
+      );
+    }
     final deposit = store.draft.deposit;
     return Screen(
       top: const TopBar('Payer l’acompte'),
@@ -703,7 +952,7 @@ class _PaiementScreenState extends State<PaiementScreen> with PayerHolder {
           child: Column(
             spacing: 4,
             children: [
-              const Tag('Acompte · 50 %'),
+              const Tag('Acompte'),
               Padding(padding: const EdgeInsets.only(top: 6), child: Amount(formatNumber(deposit), size: 38, unitSize: 16)),
               const Lab('Le solde se paie à l’arrivée, avant le déchargement.', align: TextAlign.center),
             ],

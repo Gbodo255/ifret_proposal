@@ -1,13 +1,14 @@
 // Parcours du chargeur en mode serveur, face au faux serveur et au faux temps réel :
 // commande, paiement, recherche, suivi, ajustements, solde, annulation, fin de course.
 import 'dart:convert';
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
-import 'package:ifret/api/backend.dart' show MissionStatus;
+import 'package:ifret/api/backend.dart' show ApiException, MissionStatus;
 import 'package:ifret/api/realtime.dart';
 import 'package:ifret/app.dart';
 import 'package:ifret/data/store.dart';
@@ -15,6 +16,8 @@ import 'package:ifret/routes.dart';
 import 'package:ifret/services/kkiapay.dart' show kkiapayTestTransaction;
 import 'package:ifret/services/polyline.dart';
 import 'package:ifret/widgets/ui.dart' show Dig;
+import 'package:ifret/widgets/map.dart' show IfMap;
+import 'package:ifret/widgets/ui.dart' show Cta;
 
 import 'fake_server.dart';
 import '../support/fakes.dart';
@@ -194,6 +197,211 @@ void main() {
     expect(decodePolyline(null), isEmpty);
   });
 
+  testWidgets('le trajet affiche le tracé, la distance et la durée du serveur', (tester) async {
+    final server = _server(() => _mission(), listed: false)
+      ..on('POST', 'maps/route', (r, m) => {
+            'distanceM': 14120,
+            'durationS': 1680,
+            'polyline': '_p~iF~ps|U_ulLnnqC_mqNvxq`@',
+          });
+    final (store, _, navigator) = await _open(tester, server);
+    store.update(() => store.draft
+      ..pickup = TestPlaces.port
+      ..dropoff = TestPlaces.arzeke);
+    navigator.pushNamed(R.cTrajet);
+    await _wait(tester);
+
+    expect(_body(server, 'POST', 'maps/route'), {
+      'origin': {'lat': TestPlaces.port.lat, 'lng': TestPlaces.port.lng},
+      'destination': {'lat': TestPlaces.arzeke.lat, 'lng': TestPlaces.arzeke.lng},
+    });
+    expect(find.text('14,1 km · 28 min'), findsOneWidget);
+    final map = tester.widget<IfMap>(find.byType(IfMap));
+    expect(map.route, hasLength(3));
+    expect(map.showFallbackLine, isFalse);
+    expect(tester.widget<Cta>(find.byWidgetPredicate((w) => w is Cta && w.text == 'Continuer')).onTap, isNotNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('un trajet indisponible ou invalide bloque la suite et peut être relancé', (tester) async {
+    var attempt = 0;
+    final server = _server(() => _mission(), listed: false)
+      ..on('POST', 'maps/route', (r, m) {
+        attempt++;
+        if (attempt == 1) return const FakeError(502, 'PROVIDER_UNAVAILABLE');
+        if (attempt == 2) return {'distanceM': 1000, 'durationS': 100, 'polyline': '_p~iF'};
+        return {'distanceM': 2200, 'durationS': 300, 'polyline': '_p~iF~ps|U_ulLnnqC_mqNvxq`@'};
+      });
+    final (store, _, navigator) = await _open(tester, server);
+    store.update(() => store.draft
+      ..pickup = TestPlaces.port
+      ..dropoff = TestPlaces.arzeke);
+    navigator.pushNamed(R.cTrajet);
+    await _wait(tester);
+
+    expect(find.text('L’itinéraire routier est indisponible. Réessaie.'), findsOneWidget);
+    expect(tester.widget<Cta>(find.byWidgetPredicate((w) => w is Cta && w.text == 'Continuer')).onTap, isNull);
+    expect(tester.widget<IfMap>(find.byType(IfMap)).route, isEmpty);
+    await _tap(tester, 'Réessayer le calcul');
+    expect(find.text('L’itinéraire routier est indisponible. Réessaie.'), findsOneWidget);
+    await _tap(tester, 'Réessayer le calcul');
+    expect(find.text('2,2 km · 5 min'), findsOneWidget);
+    expect(tester.widget<Cta>(find.byWidgetPredicate((w) => w is Cta && w.text == 'Continuer')).onTap, isNotNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('une ancienne réponse ne remplace pas le trajet des nouvelles adresses', (tester) async {
+    final first = Completer<Object?>();
+    var calls = 0;
+    final server = _server(() => _mission(), listed: false)
+      ..on('POST', 'maps/route', (r, m) {
+        calls++;
+        if (calls == 1) return first.future;
+        return {'distanceM': 4200, 'durationS': 600, 'polyline': '_p~iF~ps|U_ulLnnqC_mqNvxq`@'};
+      });
+    final (store, _, navigator) = await _open(tester, server);
+    store.update(() => store.draft
+      ..pickup = TestPlaces.port
+      ..dropoff = TestPlaces.arzeke);
+    navigator.pushNamed(R.cTrajet);
+    await _wait(tester, 400);
+    expect(find.text('Calcul en cours…'), findsOneWidget);
+    await _tap(tester, 'Entrepôt Akpakpa');
+    expect(find.text('4,2 km · 10 min'), findsOneWidget);
+    first.complete({'distanceM': 99000, 'durationS': 9000, 'polyline': '_p~iF~ps|U_ulLnnqC_mqNvxq`@'});
+    await _wait(tester);
+    expect(find.text('4,2 km · 10 min'), findsOneWidget);
+    expect(store.draft.route?.distanceM, 4200);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('marchandise et véhicule suivent le catalogue et le devis du serveur', (tester) async {
+    final server = _server(() => _mission(), listed: false)
+      ..on('GET', 'catalog/goods-categories', (r, m) => [
+            {'id': 'g-mat', 'code': 'MATERIALS', 'status': 'ALLOWED'},
+            {'id': 'g-ban', 'code': 'DANGEROUS', 'status': 'FORBIDDEN'},
+          ])
+      ..on('GET', 'catalog/vehicle-categories', (r, m) => [
+            {'id': 'vc-van', 'code': 'VAN', 'maxPayloadKg': 1200, 'maxVolumeM3': 2},
+            {'id': 'vc-truck', 'code': 'TRUCK_10T', 'maxPayloadKg': 7000, 'maxVolumeM3': 8},
+          ])
+      ..on('POST', 'quotes', (r, m) => {
+            'id': 'q1',
+            'vehicleCategory': {'code': 'TRUCK_10T'},
+            'distanceM': 12345,
+            'durationS': 1200,
+            'price': 100000,
+            'priceMin': 90000,
+            'priceMax': 110000,
+            'discountAmount': 0,
+            'totalAmount': 100000,
+            'depositAmount': 40000,
+            'balanceAmount': 60000,
+            'expiresAt': DateTime.now().add(const Duration(minutes: 30)).toUtc().toIso8601String(),
+          });
+    final (store, _, navigator) = await _open(tester, server, route: R.cMarchandise);
+    store.update(() => store.draft
+      ..pickup = TestPlaces.port
+      ..dropoff = TestPlaces.arzeke);
+    expect(find.text('DANGEROUS · interdit'), findsOneWidget);
+    expect(find.text('Alimentaire'), findsNothing);
+    await _tap(tester, 'Matériaux');
+    await _tap(tester, 'Volume');
+    await tester.enterText(find.byType(TextField), '2,5');
+    await tester.pump();
+    await _tap(tester, 'Continuer');
+    expect(find.text('Jusqu’à 1\u202f200 kg · 2 m³'), findsOneWidget);
+    await _tap(tester, 'Camionnette');
+    expect(find.textContaining('trop petit pour 2,5 m³'), findsOneWidget);
+    await _tap(tester, 'Camion 10 t bâché');
+    await _tap(tester, 'Continuer');
+    await _run(tester, store.priceDraft());
+    expect(_body(server, 'POST', 'quotes'), containsPair('goodsCategoryId', 'g-mat'));
+    expect(_body(server, 'POST', 'quotes'), containsPair('vehicleCategoryId', 'vc-truck'));
+    expect(_body(server, 'POST', 'quotes'), containsPair('volumeM3', 2.5));
+    navigator.pushNamed(R.cRecap);
+    await _wait(tester);
+    expect(find.text('12,3 km'), findsWidgets);
+    expect(find.text('50 % maintenant · le solde à l’arrivée'), findsNothing);
+    expect(find.text(money(40000)), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('un devis reçu après modification de la demande est refusé', (tester) async {
+    final response = Completer<Object?>();
+    final server = _server(() => _mission(), listed: false)
+      ..on('POST', 'quotes', (r, m) => response.future);
+    final (store, _, _) = await _open(tester, server);
+    store.update(() => store.draft
+      ..pickup = TestPlaces.port
+      ..dropoff = TestPlaces.arzeke
+      ..goodsCategoryId = 'g-mat'
+      ..vehicleCategoryId = 'vc-truck'
+      ..kg = 8000);
+    final pricing = store.priceDraft();
+    final rejected = expectLater(pricing, throwsA(isA<ApiException>().having((e) => e.code, 'code', 'DRAFT_CHANGED')));
+    await _wait(tester, 400);
+    expect(server.calls, contains('POST quotes'));
+    store.update(() {
+      store.draft.kg = 9000;
+      store.draft.invalidateQuote();
+    });
+    response.complete({
+      'id': 'q1',
+      'vehicleCategory': {'code': 'TRUCK_10T'},
+      'distanceM': 1000,
+      'durationS': 100,
+      'price': 100000,
+      'priceMin': 90000,
+      'priceMax': 110000,
+      'discountAmount': 0,
+      'totalAmount': 100000,
+      'depositAmount': 50000,
+      'balanceAmount': 50000,
+      'expiresAt': DateTime.now().add(const Duration(minutes: 30)).toUtc().toIso8601String(),
+    });
+    await _wait(tester);
+    await rejected;
+    expect(store.draft.quote, isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('une demande sans acompte est confirmée sans écran de paiement', (tester) async {
+    final server = _server(() => _mission(status: 'SEARCHING'), listed: false)
+      ..on('POST', 'quotes', (r, m) => {
+            'id': 'q1',
+            'vehicleCategory': {'code': 'TRUCK_10T'},
+            'distanceM': 12000,
+            'durationS': 1200,
+            'price': 100000,
+            'priceMin': 90000,
+            'priceMax': 110000,
+            'discountAmount': 0,
+            'totalAmount': 100000,
+            'depositAmount': 0,
+            'balanceAmount': 100000,
+            'expiresAt': DateTime.now().add(const Duration(minutes: 30)).toUtc().toIso8601String(),
+          })
+      ..on('POST', 'missions', (r, m) => _mission(status: 'SEARCHING'));
+    final (store, _, navigator) = await _open(tester, server);
+    store.update(() => store.draft
+      ..pickup = TestPlaces.port
+      ..dropoff = TestPlaces.arzeke
+      ..goodsCategoryId = 'g-mat'
+      ..vehicleCategoryId = 'vc-truck'
+      ..kg = 8000
+      ..recipientName = 'Aïcha Bio'
+      ..recipientPhone = '0196000034');
+    await _run(tester, store.priceDraft());
+    navigator.pushNamed(R.cRecap);
+    await _wait(tester);
+    await _tap(tester, 'Confirmer la demande');
+    expect(server.calls, contains('POST missions'));
+    expect(server.calls.where((c) => c.contains('/payments')), isEmpty);
+    expect(find.text('On cherche ton transporteur…'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('commande, acompte FedaPay sur le numéro saisi, recherche, transporteur trouvé, suivi en direct', (tester) async {
     var status = 'PENDING_DEPOSIT';
     final server = _server(() => _mission(status: status), listed: false)
@@ -221,6 +429,9 @@ void main() {
     store.update(() => store.draft
       ..pickup = TestPlaces.port
       ..dropoff = TestPlaces.arzeke
+      ..goodsCategoryId = 'g-mat'
+      ..vehicleCategoryId = 'vc-truck'
+      ..kg = 8000
       ..recipientName = 'Aïcha Bio'
       ..recipientPhone = '0196000034');
     await _run(tester, store.priceDraft());
@@ -310,7 +521,10 @@ void main() {
     final (store, _, navigator) = await _open(tester, server);
     store.update(() => store.draft
       ..pickup = TestPlaces.port
-      ..dropoff = TestPlaces.arzeke);
+      ..dropoff = TestPlaces.arzeke
+      ..goodsCategoryId = 'g-mat'
+      ..vehicleCategoryId = 'vc-truck'
+      ..kg = 8000);
     await _run(tester, store.priceDraft());
     navigator.pushNamed(R.cPaiement);
     await _wait(tester);
@@ -394,7 +608,10 @@ void main() {
     final (store, rt, navigator) = await _open(tester, server);
     store.update(() => store.draft
       ..pickup = TestPlaces.port
-      ..dropoff = TestPlaces.arzeke);
+      ..dropoff = TestPlaces.arzeke
+      ..goodsCategoryId = 'g-mat'
+      ..vehicleCategoryId = 'vc-truck'
+      ..kg = 8000);
     server.on('POST', 'quotes', (r, m) => {
           'id': 'q1',
           'vehicleCategory': {'code': 'TRUCK_10T'},

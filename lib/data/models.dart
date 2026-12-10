@@ -2,7 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 
-import '../api/dto.dart' show AvailableMissionDto, DriverMissionDto, DriverMissionSummaryDto, MissionPlace, MissionStatus, QuoteDto;
+import '../api/dto.dart' show AvailableMissionDto, DriverMissionDto, DriverMissionSummaryDto, MissionPlace, MissionStatus, QuoteDto, RouteDto;
 
 enum Role { chargeur, transporteur }
 
@@ -113,20 +113,22 @@ class Draft {
   /// Lieux de chargement et de livraison ; nuls tant qu'ils ne sont pas choisis.
   Place? pickup;
   Place? dropoff;
-  String category = 'Matériaux';
+  RouteDto? route;
+  String category = '';
+  String? goodsCategoryId;
   bool byWeight = true;
-  int kg = 8000;
-  int m3 = 40;
-  int parcels = 120;
+  int kg = 0;
+  double m3 = 0;
+  int parcels = 1;
   bool fragile = false;
   final photos = <String>[];
-  Vehicle vehicle = Vehicle.truck;
+  String? vehicleCategoryId;
 
   /// Nul : départ dès qu'un transporteur accepte.
   DateTime? scheduled;
   String recipientName = '';
   String recipientPhone = '';
-  bool handling = true;
+  bool handling = false;
 
   /// Prix calculé par le serveur pour cette demande. Nul tant qu'il n'est pas (re)calculé.
   QuoteDto? quote;
@@ -134,18 +136,32 @@ class Draft {
   /// Course déjà créée pour cette demande (en attente de l'acompte) : un nouvel essai la reprend.
   String? missionId;
   String promoCode = '';
+  int revision = 0;
 
-  /// Distance : celle du serveur, sinon estimée à vol d'oiseau ; 0 tant qu'un lieu manque.
-  int get km {
-    if (quote != null) return math.max(1, (quote!.distanceM / 1000).round());
-    final (a, b) = (pickup, dropoff);
-    return a == null || b == null ? 0 : a.roadKmTo(b);
+  void invalidateQuote() {
+    quote = null;
+    missionId = null;
+    revision++;
   }
 
-  /// Durée de route : celle du serveur, sinon 55 km/h de moyenne.
-  String get duration {
-    final minutes = quote != null ? (quote!.durationS / 60).round() : (km / 55 * 60).round();
-    return minutes < 60 ? '$minutes min' : 'environ ${minutes ~/ 60} h${minutes % 60 >= 30 ? ' 30' : ''}';
+  /// Distance routière renvoyée par le serveur, ou nulle tant qu'elle n'est pas calculée.
+  String get distance => _distance(quote?.distanceM ?? route?.distanceM);
+  String get routeDistance => _distance(route?.distanceM);
+
+  String _distance(int? metres) {
+    if (metres == null) return '—';
+    final km = (metres / 1000).toStringAsFixed(1);
+    return '${km.endsWith('.0') ? km.substring(0, km.length - 2) : km.replaceAll('.', ',')} km';
+  }
+
+  /// Durée de route renvoyée par le serveur.
+  String get duration => _duration(quote?.durationS ?? route?.durationS);
+  String get routeDuration => _duration(route?.durationS);
+
+  String _duration(int? seconds) {
+    if (seconds == null) return '—';
+    final minutes = (seconds / 60).ceil();
+    return minutes < 60 ? '$minutes min' : '${minutes ~/ 60} h${minutes % 60 == 0 ? '' : ' ${(minutes % 60).toString().padLeft(2, '0')}'}';
   }
 
   /// Prix du serveur ; 0 tant que la demande n'est pas chiffrée.
@@ -155,7 +171,7 @@ class Draft {
   int get deposit => quote?.depositAmount ?? price ~/ 2;
   int get discount => quote?.discountAmount ?? 0;
 
-  String get load => byWeight ? (kg >= 1000 ? '${_trim(kg / 1000)} t' : '$kg kg') : '$m3 m³';
+  String get load => byWeight ? (kg >= 1000 ? '${_trim(kg / 1000)} t' : '$kg kg') : '${m3.toStringAsFixed(2).replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '').replaceAll('.', ',')} m³';
   String get cargo => '$category · $load · $parcels colis';
 }
 

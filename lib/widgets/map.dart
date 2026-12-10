@@ -4,18 +4,24 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:google_maps_places_autocomplete_widgets/address_autocomplete_widgets.dart' as google;
+import 'package:google_maps_places_autocomplete_widgets_native/google_maps_places_autocomplete_widgets_native.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../api/backend.dart' show ApiProfile;
+import '../api/backend.dart' show ApiException, ApiProfile;
 import '../data/store.dart';
 import '../services/device.dart';
+import '../services/place_autocomplete.dart';
 import '../theme/tokens.dart';
 import 'brand.dart';
 import 'extras.dart';
 import 'ui.dart';
 
 // Carte Google Maps (SDK Android / iOS). La clé est injectée à la compilation depuis `.env`
-// (voir docs/google-maps.md) ; les itinéraires et les adresses viennent du serveur.
+// (voir docs/google-maps.md) ; les itinéraires viennent du serveur.
+
+@visibleForTesting
+PlaceAutocomplete? placeAutocompleteForTesting;
 
 LatLng _ll(Place p) => LatLng(p.lat, p.lng);
 
@@ -219,7 +225,7 @@ const _hereDot = _Disc(size: 18, fill: Color(0xFF1D5FC2), border: Colors.white, 
 /// Carte du trajet : chargement, livraison, tracé et position du transporteur.
 /// Google Maps dans l'application ; fond neutre (tests) quand [hasLiveMap] est faux.
 class IfMap extends StatefulWidget {
-  const IfMap({super.key, this.pickup, this.dropoff, this.progress, this.route = const [], this.truck});
+  const IfMap({super.key, this.pickup, this.dropoff, this.progress, this.route = const [], this.showFallbackLine = true, this.truck});
   final Place? pickup;
   final Place? dropoff;
 
@@ -228,6 +234,7 @@ class IfMap extends StatefulWidget {
 
   /// Itinéraire routier calculé par le serveur ; vide : trait droit entre les deux points.
   final List<Place> route;
+  final bool showFallbackLine;
 
   /// Position réelle du camion (temps réel) ; prime sur [progress].
   final Place? truck;
@@ -264,7 +271,7 @@ class _IfMapState extends State<IfMap> with _MarkerIcons {
   @override
   void didUpdateWidget(IfMap old) {
     super.didUpdateWidget(old);
-    if (old.pickup == widget.pickup && old.dropoff == widget.dropoff) return;
+    if (old.pickup == widget.pickup && old.dropoff == widget.dropoff && old.route == widget.route) return;
     _fit(animate: true);
   }
 
@@ -278,7 +285,7 @@ class _IfMapState extends State<IfMap> with _MarkerIcons {
   Widget build(BuildContext context) {
     final a = widget.pickup, b = widget.dropoff, t = widget.progress, truck = widget.truck;
     if (!hasLiveMap) return MapView(progress: t ?? .45, showCarrier: t != null || truck != null);
-    final line = widget.route.length >= 2 ? [for (final p in widget.route) _ll(p)] : (a != null && b != null ? [_ll(a), _ll(b)] : const <LatLng>[]);
+    final line = widget.route.length >= 2 ? [for (final p in widget.route) _ll(p)] : (widget.showFallbackLine && a != null && b != null ? [_ll(a), _ll(b)] : const <LatLng>[]);
     final truckAt = truck != null ? _ll(truck) : (a != null && b != null && t != null ? LatLng(a.lat + (b.lat - a.lat) * t, a.lng + (b.lng - a.lng) * t) : null);
     final c = context.c;
     final here = context.store.here;
@@ -324,6 +331,15 @@ class _PlacePickerScreenState extends State<PlacePickerScreen> with _MarkerIcons
   late Place _place;
   bool _resolving = false;
   bool _searching = false;
+  bool _selecting = false;
+  bool _showSuggestions = false;
+  List<Place> _suggestions = [];
+  List<google.Suggestion> _googleSuggestions = [];
+  late final PlaceAutocomplete? _autocomplete = placeAutocompleteForTesting ??
+      (NativePlaceApiProvider.isSupported ? GooglePlaceAutocomplete() : null);
+  String? _searchError;
+  Timer? _searchDelay;
+  int _searchRequest = 0;
   Timer? _idle;
   int _request = 0;
   bool _init = false;
@@ -345,6 +361,7 @@ class _PlacePickerScreenState extends State<PlacePickerScreen> with _MarkerIcons
   @override
   void dispose() {
     _idle?.cancel();
+    _searchDelay?.cancel();
     _search.dispose();
     _controller?.dispose();
     super.dispose();
@@ -353,10 +370,17 @@ class _PlacePickerScreenState extends State<PlacePickerScreen> with _MarkerIcons
   /// Va sur un lieu déjà nommé (adresse enregistrée, résultat de recherche, ma position).
   void _goTo(Place place) {
     _idle?.cancel();
+    _searchDelay?.cancel();
+    _searchRequest++;
     _request++;
+    FocusScope.of(context).unfocus();
+    _search.text = place.name;
     setState(() {
       _place = place;
       _resolving = false;
+      _searching = false;
+      _selecting = false;
+      _showSuggestions = false;
     });
     final controller = _controller;
     if (!hasLiveMap || controller == null) return;
@@ -372,6 +396,13 @@ class _PlacePickerScreenState extends State<PlacePickerScreen> with _MarkerIcons
     _center = camera.target;
     if (_moving) return;
     _idle?.cancel();
+    if (_selecting) {
+      _searchRequest++;
+      setState(() {
+        _selecting = false;
+        _searching = false;
+      });
+    }
     if (!_resolving) setState(() => _resolving = true);
   }
 
@@ -396,17 +427,115 @@ class _PlacePickerScreenState extends State<PlacePickerScreen> with _MarkerIcons
     });
   }
 
-  Future<void> _find(String query) async {
-    if (query.trim().isEmpty) return;
-    FocusScope.of(context).unfocus();
-    // Une adresse enregistrée dont le nom correspond passe avant la recherche en ligne.
-    final saved = context.store.addresses.where((a) => a.label.toLowerCase().contains(query.trim().toLowerCase())).firstOrNull;
-    if (saved != null) return _goTo(Place(saved.label, saved.place.detail, saved.place.lat, saved.place.lng));
-    setState(() => _searching = true);
-    final found = await searchPlace(query, api: context.store.api, profile: _profile);
-    if (!mounted) return;
-    setState(() => _searching = false);
-    found == null ? toast(context, 'Adresse introuvable. Déplace la carte pour placer l’épingle.') : _goTo(found);
+  void _onSearchChanged(String value) {
+    _searchDelay?.cancel();
+    final request = ++_searchRequest;
+    final query = value.trim();
+    setState(() {
+      _suggestions = [];
+      _googleSuggestions = [];
+      _searchError = null;
+      _selecting = false;
+      _showSuggestions = query.length >= 3;
+      _searching = _showSuggestions;
+    });
+    if (query.length < 3) return;
+    _searchDelay = Timer(const Duration(milliseconds: 350), () => _loadSuggestions(query, request));
+  }
+
+  Future<void> _find(String value) async {
+    final query = value.trim();
+    if (query.isEmpty) return;
+    _searchDelay?.cancel();
+    final request = ++_searchRequest;
+    setState(() {
+      _showSuggestions = true;
+      _searching = true;
+      _selecting = false;
+      _searchError = null;
+      _suggestions = [];
+      _googleSuggestions = [];
+    });
+    await _loadSuggestions(query, request, selectFirst: true);
+  }
+
+  Future<void> _loadSuggestions(String query, int request, {bool selectFirst = false}) async {
+    final store = context.store;
+    final saved = [
+      for (final a in store.addresses)
+        if ('${a.label} ${a.place.detail}'.toLowerCase().contains(query.toLowerCase()))
+          Place(a.label, a.place.detail, a.place.lat, a.place.lng),
+    ];
+    if (selectFirst && saved.isNotEmpty) return _goTo(saved.first);
+    var places = saved;
+    var googleSuggestions = <google.Suggestion>[];
+    String? error;
+    try {
+      final autocomplete = _autocomplete;
+      if (autocomplete != null) {
+        googleSuggestions = await autocomplete.search(query).timeout(const Duration(seconds: 6));
+      } else {
+        final found = await store.api.geoSearch(query, profile: _profile).timeout(const Duration(seconds: 6));
+        places = [
+          ...saved,
+          for (final p in found)
+            if (!saved.any((s) => s.lat == p.lat && s.lng == p.lng))
+              Place(p.name, p.detail, p.lat, p.lng),
+        ];
+      }
+    } on ApiException catch (e) {
+      error = e.code == 'PROVIDER_UNAVAILABLE' ? 'La recherche d’adresses est indisponible. Réessaie dans un instant.' : e.userMessage;
+    } on PlaceAutocompleteException catch (e) {
+      error = e.message;
+    } on TimeoutException {
+      error = 'La recherche d’adresses prend trop de temps. Réessaie.';
+    }
+    if (!mounted || request != _searchRequest) return;
+    setState(() {
+      _searching = false;
+      _suggestions = places;
+      _googleSuggestions = googleSuggestions;
+      _searchError = error;
+    });
+    if (selectFirst && error == null) {
+      if (places.isNotEmpty) {
+        _goTo(places.first);
+      } else if (googleSuggestions.isNotEmpty) {
+        await _selectGoogleSuggestion(googleSuggestions.first);
+      }
+    }
+  }
+
+  Future<void> _selectGoogleSuggestion(google.Suggestion suggestion) async {
+    final autocomplete = _autocomplete;
+    if (autocomplete == null) return;
+    _searchDelay?.cancel();
+    final request = ++_searchRequest;
+    setState(() {
+      _searching = true;
+      _selecting = true;
+      _searchError = null;
+    });
+    try {
+      final place = await autocomplete.resolve(suggestion).timeout(const Duration(seconds: 6));
+      if (mounted && request == _searchRequest) _goTo(place);
+    } on PlaceAutocompleteException catch (e) {
+      if (mounted && request == _searchRequest) {
+        setState(() {
+          _searching = false;
+          _selecting = false;
+          _searchError = e.message;
+        });
+      }
+    } on TimeoutException {
+      if (mounted && request == _searchRequest) {
+        setState(() {
+          _searching = false;
+          _selecting = false;
+          _searchError = 'La recherche d’adresses prend trop de temps. Réessaie.';
+        });
+      }
+    }
   }
 
   Future<void> _myPosition() async {
@@ -456,34 +585,88 @@ class _PlacePickerScreenState extends State<PlacePickerScreen> with _MarkerIcons
           SafeArea(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-              child: Row(
-                spacing: 10,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  IconBtn(LucideIcons.arrowLeft, label: 'Retour', tone: IbTone.floating, onTap: () => Navigator.maybePop(context)),
-                  Expanded(
-                    child: Box(
-                      color: c.surface,
-                      radius: kRadius,
-                      shadow: true,
-                      height: 44,
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: Row(
-                        spacing: 8,
-                        children: [
-                          _searching ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : Icon(LucideIcons.search, size: 18, color: c.muted),
-                          Expanded(
-                            child: TextField(
-                              controller: _search,
-                              textInputAction: TextInputAction.search,
-                              onSubmitted: _find,
-                              style: TextStyle(fontSize: 15, color: c.ink),
-                              decoration: InputDecoration.collapsed(hintText: 'Chercher une adresse', hintStyle: TextStyle(color: c.muted)),
-                            ),
+                  Row(
+                    spacing: 10,
+                    children: [
+                      IconBtn(LucideIcons.arrowLeft, label: 'Retour', tone: IbTone.floating, onTap: () => Navigator.maybePop(context)),
+                      Expanded(
+                        child: Box(
+                          color: c.surface,
+                          radius: kRadius,
+                          shadow: true,
+                          height: 44,
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          child: Row(
+                            spacing: 8,
+                            children: [
+                              _searching ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : Icon(LucideIcons.search, size: 18, color: c.muted),
+                              Expanded(
+                                child: TextField(
+                                  controller: _search,
+                                  textInputAction: TextInputAction.search,
+                                  onChanged: _onSearchChanged,
+                                  onSubmitted: _find,
+                                  style: TextStyle(fontSize: 15, color: c.ink),
+                                  decoration: InputDecoration.collapsed(hintText: 'Chercher une adresse', hintStyle: TextStyle(color: c.muted)),
+                                ),
+                              ),
+                            ],
                           ),
-                        ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_showSuggestions)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 54, top: 8),
+                      child: Material(
+                        color: c.surface,
+                        elevation: 4,
+                        borderRadius: BorderRadius.circular(kRadius),
+                        clipBehavior: Clip.antiAlias,
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxHeight: math.max(0, math.min(240, MediaQuery.sizeOf(context).height - MediaQuery.paddingOf(context).top - MediaQuery.viewInsetsOf(context).bottom - 100)),
+                          ),
+                          child: ListView(
+                            padding: EdgeInsets.zero,
+                            shrinkWrap: true,
+                            children: [
+                              if (_searchError != null)
+                                ListTile(title: Text(_searchError!, style: TextStyle(color: c.danger))),
+                              for (final place in _suggestions)
+                                ListTile(
+                                  leading: Icon(LucideIcons.mapPin, color: c.muted),
+                                  title: Text(place.name, maxLines: 2, overflow: TextOverflow.ellipsis),
+                                  subtitle: place.detail.isEmpty ? null : Text(place.detail, maxLines: 2, overflow: TextOverflow.ellipsis),
+                                  onTap: () => _goTo(place),
+                                ),
+                              for (final suggestion in _googleSuggestions)
+                                ListTile(
+                                  leading: Icon(LucideIcons.mapPin, color: c.muted),
+                                  title: Text(suggestion.mainText ?? suggestion.description, maxLines: 2, overflow: TextOverflow.ellipsis),
+                                  subtitle: suggestion.secondaryText == null || suggestion.secondaryText!.isEmpty
+                                      ? null
+                                      : Text(suggestion.secondaryText!, maxLines: 2, overflow: TextOverflow.ellipsis),
+                                  onTap: _searching ? null : () => _selectGoogleSuggestion(suggestion),
+                                ),
+                              if (_googleSuggestions.isNotEmpty)
+                                const Padding(
+                                  padding: EdgeInsets.fromLTRB(16, 8, 16, 8),
+                                  child: Align(alignment: Alignment.centerRight, child: Text('Google Maps')),
+                                ),
+                              if (_searching)
+                                const ListTile(title: Text('Recherche d’adresses…'))
+                              else if (_searchError == null && _suggestions.isEmpty && _googleSuggestions.isEmpty)
+                                const ListTile(title: Text('Aucune adresse trouvée. Déplace la carte pour placer l’épingle.')),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
-                  ),
                 ],
               ),
             ),
@@ -549,7 +732,7 @@ class _PlacePickerScreenState extends State<PlacePickerScreen> with _MarkerIcons
                                     ],
                                   ),
                                 ),
-                              Cta('Confirmer ce lieu', busy: _resolving, onTap: () => Navigator.pop(context, _place)),
+                              Cta('Confirmer ce lieu', busy: _resolving || _selecting, onTap: () => Navigator.pop(context, _place)),
                             ],
                           ),
                         ),

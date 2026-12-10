@@ -1,3 +1,5 @@
+import com.android.build.api.variant.LibraryAndroidComponentsExtension
+
 allprojects {
     repositories {
         google()
@@ -17,6 +19,15 @@ subprojects {
 }
 subprojects {
     project.evaluationDependsOn(":app")
+    if (name == "kkiapay_flutter_sdk") {
+        plugins.withId("com.android.library") {
+            extensions.configure<LibraryAndroidComponentsExtension> {
+                finalizeDsl {
+                    it.compileSdk = 36
+                }
+            }
+        }
+    }
 }
 
 tasks.register<Delete>("clean") {

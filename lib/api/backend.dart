@@ -132,7 +132,13 @@ class Backend {
 
   // ───────────── Catalogue ─────────────
 
-  Future<AppConfigDto> appConfig() async => AppConfigDto.fromJson(await client.get('config') as Json);
+  Future<AppConfigDto> appConfig() async {
+    final data = await client.get('config');
+    if (data is! Json || data['paymentFeeRate'] is! num || data['enabledOperators'] is! List) {
+      throw const ApiException(502, 'CONFIG_UNAVAILABLE', 'Invalid application configuration.');
+    }
+    return AppConfigDto.fromJson(data);
+  }
 
   Future<List<VehicleCategoryDto>> vehicleCategories() async =>
       [for (final c in await client.get('catalog/vehicle-categories') as List) VehicleCategoryDto.fromJson(c as Json)];
@@ -182,13 +188,26 @@ class Backend {
     }
   }
 
+  Future<RouteDto> drivingRoute(LatLng origin, LatLng destination) async {
+    final data = await client.post('maps/route', profile: _shipper, body: {
+        'origin': origin.toJson(),
+        'destination': destination.toJson(),
+      });
+    if (data is! Json || data['distanceM'] is! num || data['durationS'] is! num ||
+        (data['distanceM'] as num) < 0 || (data['durationS'] as num) < 0 ||
+        data['polyline'] is! String) {
+      throw const ApiException(502, 'ROUTE_INVALID', 'Invalid driving route.');
+    }
+    return RouteDto.fromJson(data);
+  }
+
   Future<QuoteDto> quote({
     required LatLng pickup,
     required LatLng dropoff,
     required String goodsCategoryId,
     required bool byWeight,
     required int kg,
-    required int m3,
+    required double m3,
     required int parcels,
     required bool fragile,
     required bool handling,
