@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:socket_io_client/socket_io_client.dart' as io;
 
 import 'client.dart';
+import 'http_log.dart';
 import 'dto.dart';
 
 /// Noms des événements temps réel (`realtime-events.ts` du serveur).
@@ -133,14 +134,28 @@ class SocketRealtime extends Realtime {
           .setAuthFn((callback) => callback({'token': client.accessToken ?? ''}))
           .build(),
     );
+    final url = '${client.baseUrl}/app';
+    HttpLog.write('[WS] connexion à $url');
     socket
-      ..onConnect((_) => setConnected(true))
-      ..onDisconnect((_) => setConnected(false))
+      ..onConnect((_) {
+        HttpLog.write('[WS] ✅ connecté · ${socket.id}');
+        setConnected(true);
+      })
+      ..onDisconnect((reason) {
+        HttpLog.write('[WS] déconnecté · $reason');
+        setConnected(false);
+      })
+      ..onConnectError((data) => HttpLog.write('[WS] ✖ échec de connexion à $url', ['${data.runtimeType} : $data']))
+      ..onReconnectAttempt((n) => HttpLog.write('[WS] nouvel essai de connexion n° $n'))
       ..on('error', (data) {
+        HttpLog.write('[WS] ⛔ erreur du serveur', [HttpLog.body(data)]);
         if (data is Map && data['code'] == 'UNAUTHENTICATED') recoverAuth();
       });
     for (final event in RealtimeEvent.all) {
-      socket.on(event, (data) => deliver(event, data));
+      socket.on(event, (data) {
+        HttpLog.write('[WS] ← $event', [HttpLog.body(data)]);
+        deliver(event, data);
+      });
     }
     return socket;
   }
@@ -190,12 +205,21 @@ class SocketRealtime extends Realtime {
   @override
   Future<LocationAck> emitLocation(LocationPoint point) {
     final socket = _socket;
-    if (socket == null || !socket.connected) return Future.value(const LocationAck(false, 'DISCONNECTED'));
+    if (socket == null || !socket.connected) {
+      HttpLog.write('[WS] → ${RealtimeEvent.driverLocation} non envoyé : déconnecté');
+      return Future.value(const LocationAck(false, 'DISCONNECTED'));
+    }
     final done = Completer<LocationAck>();
-    socket.emitWithAck(RealtimeEvent.driverLocation, point.toJson(), ack: (dynamic data) {
+    final payload = point.toJson();
+    HttpLog.write('[WS] → ${RealtimeEvent.driverLocation}', [HttpLog.body(payload)]);
+    socket.emitWithAck(RealtimeEvent.driverLocation, payload, ack: (dynamic data) {
+      HttpLog.write('[WS] ← accusé ${RealtimeEvent.driverLocation}', [HttpLog.body(data)]);
       if (!done.isCompleted) done.complete(data is Map ? LocationAck.fromJson(Map<String, dynamic>.from(data)) : const LocationAck(false, 'ERROR'));
     });
-    return done.future.timeout(const Duration(seconds: 5), onTimeout: () => const LocationAck(false, 'DISCONNECTED'));
+    return done.future.timeout(const Duration(seconds: 5), onTimeout: () {
+      HttpLog.write('[WS] ✖ ${RealtimeEvent.driverLocation} : pas d’accusé en 5 s');
+      return const LocationAck(false, 'DISCONNECTED');
+    });
   }
 
   @override

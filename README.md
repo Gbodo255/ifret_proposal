@@ -38,6 +38,7 @@ Sous VS Code, les configurations « IFRET (debug) » et « IFRET (profile) » de
 | `ENV` | `local` (`http://10.0.2.2:3000`, serveur du PC vu depuis l'émulateur Android), `staging` (`https://api-staging.i-fret.com`) ou `prod` (`https://api.i-fret.com`). Une autre valeur arrête l'app au lancement avec un message clair. |
 | `API_BASE_URL` | Facultatif. Adresse imposée, sans `/api/v1`, qui remplace celle de `ENV` : `http://<IP du PC>:3000` sur un vrai téléphone, `http://localhost:3000` sur le simulateur iOS ou en web. |
 | `UPLOAD_HOST` | Local seulement, facultatif. Remplace l'hôte des liens d'envoi de fichiers, signés pour `minio:9000` ou `localhost:9000` : par exemple `10.0.2.2:9000` ou `<IP du PC>:9000`. |
+| `HTTP_LOG`, `HTTP_LOG_MAX_BODY` | Journal des requêtes dans le terminal, actif par défaut en debug et en profile, jamais en release. `HTTP_LOG=false` le coupe ; `HTTP_LOG_MAX_BODY` (4000 par défaut) borne la longueur d'un corps affiché. Voir « Déboguer une requête ». |
 | `GOOGLE_MAPS_ANDROID_KEY`, `GOOGLE_MAPS_IOS_KEY` | Clés Google Maps côté client (une par plateforme), utilisées par la carte et les suggestions d'adresses Google Places. Voir [la configuration Maps](docs/google-maps.md) pour les API et restrictions Android/iOS. |
 
 Pas dans `.env` : la configuration Firebase est dans `lib/firebase_options.dart` (générée par `flutterfire configure`, identifiants publics, commitée), et les clés FedaPay et KKiaPay restent sur le serveur.
@@ -67,6 +68,39 @@ FedaPay est l'agrégateur par défaut, KKiaPay reste en secours. Seul le serveur
 - **KKiaPay (secours)** : quand le paiement revient avec un `widget` (réglage serveur `payments.gateway = KKIAPAY`), l'app ouvre le widget KKiaPay puis appelle `POST /payments/:id/check`. Voir [docs/kkiapay-sdk.md](docs/kkiapay-sdk.md).
 
 Limite en local : le serveur signe aussi les liens de lecture des fichiers (photos, reçus, textes légaux) pour l'hôte de son `R2_ENDPOINT` (`minio:9000` dans le profil Docker `app`). Ces liens ne s'ouvrent donc pas hors du PC, sur l'émulateur comme sur un téléphone, tant que `UPLOAD_HOST` ne corrige que les envois. Pour tout voir, il faut lancer l'API et le worker sur le PC avec `R2_ENDPOINT=http://<IP du PC>:9000`. La procédure complète est dans [docs/test-telephone.md](docs/test-telephone.md) : clés Firebase et FedaPay sandbox (numéros 64000001 et 66000001, webhook par tunnel), secours KKiaPay, numéro de test +229 01 62 60 13 09 (code 142536), approbation du transporteur dans le back-office, parcours en 8 étapes et cas limites.
+
+## Déboguer une requête
+
+En debug et en profile, chaque échange avec le serveur s'écrit dans le terminal de `flutter run` (et dans logcat) :
+
+```
+→ POST http://10.0.2.2:3000/api/v1/shipments/quote  #12  [x-request-id m-3fa9c1-0012]
+    authorization: Bearer …a9F3kQ
+    x-active-profile: SHIPPER
+    { "weightKg": 500, … }
+⚠️ ← 422 Unprocessable Entity · 143 ms · POST /api/v1/shipments/quote  #12
+    { "error": { "code": "NO_VEHICLE_FOR_LOAD", … } }
+⛔ API POST /api/v1/shipments/quote → 422 NO_VEHICLE_FOR_LOAD  [x-request-id m-3fa9c1-0012]
+```
+
+| Repère | Sens |
+|---|---|
+| `→` | requête envoyée : méthode, URL complète, en-têtes, corps |
+| `✅ ←` `⚠️ ←` `❌ ←` | réponse 2xx, 4xx, 5xx : statut, durée, corps |
+| `⛔ API` | erreur rendue par le serveur : code, message, détails |
+| `✖` | pas de réponse : délai dépassé, serveur injoignable, certificat… avec la cause exacte |
+| `[WS]` | temps réel : connexion, déconnexion et sa raison, événements reçus, positions envoyées |
+| `[SMS]` | vérification Firebase : demande, envoi, code d'erreur Firebase |
+| `💥 CRASH` | erreur non rattrapée, avec la pile complète |
+
+Les mots de passe et les jetons sont masqués (`***`, ou les 6 derniers caractères du jeton d'accès).
+
+**Retrouver la requête côté serveur** : l'app envoie un `x-request-id` que le serveur reprend dans ses logs et dans `error.requestId`.
+
+```sh
+# dans ifret_backend_v2, en local
+docker compose logs api | grep m-3fa9c1-0012
+```
 
 ## Firebase (Android et iOS)
 
