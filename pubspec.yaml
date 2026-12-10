@@ -29,6 +29,7 @@ dependencies:
   google_maps_flutter: ^2.20.1
   google_maps_places_autocomplete_widgets: ^2.1.0
   google_maps_places_autocomplete_widgets_native: ^1.0.0
+  flutter_dotenv: ^6.0.2
 
 dev_dependencies:
   flutter_test:
@@ -40,6 +41,8 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
+    # Réglages lus au lancement (ApiConfig) : copie locale de .env.example, jamais commitée.
+    - .env
     - assets/brand/
     - assets/images/
   fonts:

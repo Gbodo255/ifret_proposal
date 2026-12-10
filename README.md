@@ -22,16 +22,16 @@ samples, guidance on mobile development, and a full API reference.
 
 ## Environnements et lancement
 
-L'app parle toujours au serveur (`ifret_backend_v2`) : elle n'a pas de mode démonstration. Ses réglages sont lus à la compilation depuis le fichier `.env` (jamais commité), copié depuis le modèle commenté `.env.example` :
+L'app parle toujours au serveur (`ifret_backend_v2`) : elle n'a pas de mode démonstration. Ses réglages sont lus au lancement dans le fichier `.env` (jamais commité), copié depuis le modèle commenté `.env.example` et empaqueté dans l'app comme ressource (`flutter_dotenv`) :
 
 ```sh
-cp .env.example .env          # une fois ; ENV=local par défaut
-flutter run --dart-define-from-file=.env
+cp .env.example .env          # une fois, obligatoire : sans lui la compilation échoue
+flutter run
 ```
 
-Sous VS Code, les configurations « IFRET (debug) » et « IFRET (profile) » de `.vscode/launch.json` passent déjà `--dart-define-from-file=.env`.
+Une option `--dart-define` (ou `--dart-define-from-file=…`) passée à la compilation l'emporte sur `.env`. Comme `.env` est lisible dans l'APK, il ne contient que des réglages publics (adresse du serveur, clés Google Maps restreintes) : jamais de secret serveur.
 
-**Changer d'environnement** : modifier la ligne `ENV` de `.env`, puis relancer l'app (un hot reload ne suffit pas, les valeurs sont fixées à la compilation).
+**Changer d'environnement** : modifier la ligne `ENV` de `.env`, puis relancer l'app (`flutter run` à nouveau) ; un hot reload ou un hot restart ne relit pas le fichier.
 
 | Variable (`.env`) | Rôle |
 |---|---|

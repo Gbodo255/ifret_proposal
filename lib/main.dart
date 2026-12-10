@@ -10,6 +10,8 @@ import 'firebase_options.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await ApiConfig.load();
+  HttpLog.configure(enabled: ApiConfig.httpLog, maxBody: ApiConfig.httpLogMaxBody);
   _logCrashes();
   HttpLog.write(
     '🚀 i-fret · ENV=${ApiConfig.env} · serveur ${ApiConfig.baseUrl}'

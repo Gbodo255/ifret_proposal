@@ -11,13 +11,20 @@ import 'package:http/http.dart' as http;
 /// se retrouve dans les logs du serveur.
 ///
 /// Jamais en release. Réglages dans `.env` : `HTTP_LOG=false` pour le couper,
-/// `HTTP_LOG_MAX_BODY=4000` pour la longueur affichée d'un corps.
+/// `HTTP_LOG_MAX_BODY=4000` pour la longueur affichée d'un corps. [configure] les applique au
+/// lancement, une fois `.env` chargé.
 abstract final class HttpLog {
   /// Actif en debug et en profile, sauf `HTTP_LOG=false`. Les tests le coupent.
-  static bool enabled = !kReleaseMode && const bool.fromEnvironment('HTTP_LOG', defaultValue: true);
+  static bool enabled = !kReleaseMode;
 
   /// Caractères affichés d'un corps ; le reste est signalé, pas affiché.
-  static int maxBody = const int.fromEnvironment('HTTP_LOG_MAX_BODY', defaultValue: 4000);
+  static int maxBody = 4000;
+
+  /// Applique les réglages de `.env` (déjà chargé).
+  static void configure({required bool enabled, required int maxBody}) {
+    HttpLog.enabled = !kReleaseMode && enabled;
+    HttpLog.maxBody = maxBody;
+  }
 
   /// Sortie, remplacée par les tests.
   static void Function(String line) printer = (line) => debugPrint(line);

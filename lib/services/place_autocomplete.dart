@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:google_maps_places_autocomplete_widgets/address_autocomplete_widgets.dart' as google;
 import 'package:google_maps_places_autocomplete_widgets_native/google_maps_places_autocomplete_widgets_native.dart';
 
+import '../api/config.dart';
 import '../data/models.dart';
 
 abstract class PlaceAutocomplete {
@@ -22,9 +23,7 @@ class GooglePlaceAutocomplete implements PlaceAutocomplete {
   })  : _provider = provider ?? NativePlaceApiProvider(componentCountry: 'bj', language: 'fr'),
         _initialize = initialize ?? _ensureInitialized;
 
-  static const _androidKey = String.fromEnvironment('GOOGLE_MAPS_ANDROID_KEY');
-  static const _iosKey = String.fromEnvironment('GOOGLE_MAPS_IOS_KEY');
-  static String get _key => defaultTargetPlatform == TargetPlatform.iOS ? _iosKey : _androidKey;
+  static String get _key => defaultTargetPlatform == TargetPlatform.iOS ? ApiConfig.googleMapsIosKey : ApiConfig.googleMapsAndroidKey;
   static Future<void>? _initialization;
   final google.PlaceApiProvider _provider;
   final Future<void> Function() _initialize;
