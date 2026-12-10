@@ -336,12 +336,16 @@ extension StoreShipper on AppStore {
         d.missionId = null;
       }
     }
-    if (d.quote == null || d.quote!.expiresAt.isBefore(DateTime.now())) {
+    if (d.quote == null) {
+      throw const ApiException(422, 'PRICING_NOT_AVAILABLE', 'A quote is required before ordering.');
+    }
+    if (d.quote!.expiresAt.isBefore(DateTime.now())) {
       await _priceDraft();
-      if (d.quote != null) throw const ApiException(422, 'QUOTE_EXPIRED', 'Quote refreshed before ordering.');
+      throw const ApiException(422, 'QUOTE_EXPIRED', 'Quote refreshed before ordering.');
     }
     final keys = <String>[];
-    for (final path in d.photos.where((p) => p != kPhotoWithoutFile).take(4)) {
+    if (d.photos.length > 4) throw const ApiException(422, 'VALIDATION_FAILED', 'Too many goods photos.');
+    for (final path in d.photos.where((p) => p != kPhotoWithoutFile)) {
       final bytes = await XFile(path).readAsBytes();
       keys.add(await _shipperApi.uploadFile(FilePurpose.missionPhoto, bytes, path.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg'));
     }

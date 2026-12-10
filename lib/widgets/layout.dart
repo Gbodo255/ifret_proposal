@@ -172,7 +172,7 @@ class Screen extends StatelessWidget {
 /// Carte en haut, feuille en bas sur téléphone ; carte à gauche et panneau
 /// à droite sur grand écran.
 class MapSheetScreen extends StatelessWidget {
-  const MapSheetScreen({super.key, required this.mapFraction, this.pickup, this.dropoff, this.progress, this.route = const [], this.truck, required this.overlay, required this.children, this.foot, this.gap = 14});
+  const MapSheetScreen({super.key, required this.mapFraction, this.pickup, this.dropoff, this.progress, this.route = const [], this.showFallbackLine = true, this.truck, required this.overlay, required this.children, this.foot, this.gap = 14});
 
   /// Part de la hauteur occupée par la carte sur téléphone.
   final double mapFraction;
@@ -184,6 +184,7 @@ class MapSheetScreen extends StatelessWidget {
 
   /// Itinéraire routier et position réelle du camion, voir [IfMap].
   final List<Place> route;
+  final bool showFallbackLine;
   final Place? truck;
 
   /// Boutons flottants posés sur la carte, de gauche à droite.
@@ -197,7 +198,7 @@ class MapSheetScreen extends StatelessWidget {
     final c = context.c;
     final map = Stack(
       children: [
-        Positioned.fill(child: IfMap(pickup: pickup, dropoff: dropoff, progress: progress, route: route, truck: truck)),
+        Positioned.fill(child: IfMap(pickup: pickup, dropoff: dropoff, progress: progress, route: route, showFallbackLine: showFallbackLine, truck: truck)),
         SafeArea(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),

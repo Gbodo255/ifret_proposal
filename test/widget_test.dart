@@ -1,17 +1,21 @@
 // Écrans de l'application face au faux serveur : chaque écran se construit sans débordement,
 // l'animation d'entrée, la carte, et les contrôles des formulaires. Les parcours complets
 // (commande, paiement, mission, messagerie) sont dans test/api.
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:google_maps_places_autocomplete_widgets/address_autocomplete_widgets.dart' as google;
 import 'package:ifret/app.dart';
 import 'package:ifret/data/store.dart';
 import 'package:ifret/routes.dart';
 import 'package:ifret/services/device.dart';
+import 'package:ifret/services/place_autocomplete.dart';
 import 'package:ifret/widgets/brand.dart';
-import 'package:ifret/widgets/map.dart' show mapKey;
+import 'package:ifret/widgets/map.dart' show mapKey, placeAutocompleteForTesting;
+import 'package:ifret/widgets/ui.dart' show Cta;
 
 import 'api/fake_server.dart';
 import 'support/fakes.dart';
@@ -77,6 +81,42 @@ Future<NavigatorState> _open(
 }
 
 AppStore _store(WidgetTester tester) => tester.element(find.byType(Navigator)).store;
+
+class _FakeAutocomplete implements PlaceAutocomplete {
+  final queries = <String>[];
+  Completer<void>? pendingSearch;
+  Completer<void>? pendingDetails;
+  bool fail = false;
+  bool failDetails = false;
+
+  @override
+  Future<List<google.Suggestion>> search(String query) async {
+    queries.add(query);
+    if (pendingSearch != null) await pendingSearch!.future;
+    if (fail) throw const PlaceAutocompleteException('La recherche d’adresses est indisponible. Réessaie dans un instant.');
+    if (query == 'introuvable') return [];
+    return [
+      google.Suggestion('dantokpa', 'Marché Dantokpa', mainText: 'Marché Dantokpa', secondaryText: 'Cotonou'),
+      google.Suggestion('arzeke', 'Marché Arzèkè', mainText: 'Marché Arzèkè', secondaryText: 'Parakou'),
+    ].where((suggestion) => suggestion.description.toLowerCase().contains(query.toLowerCase())).toList();
+  }
+
+  @override
+  Future<Place> resolve(google.Suggestion suggestion) async {
+    if (pendingDetails != null) await pendingDetails!.future;
+    if (failDetails) throw const PlaceAutocompleteException('Impossible de récupérer cette adresse. Réessaie.');
+    return suggestion.placeId == 'arzeke'
+        ? const Place('Marché Arzèkè', 'Parakou', 9.34, 2.63)
+        : const Place('Marché Dantokpa', 'Cotonou', 6.37, 2.43);
+  }
+}
+
+_FakeAutocomplete _useAutocomplete() {
+  final fake = _FakeAutocomplete();
+  placeAutocompleteForTesting = fake;
+  addTearDown(() => placeAutocompleteForTesting = null);
+  return fake;
+}
 
 void main() {
   // Sans la vraie police, le texte de test est bien plus large et tout déborde à tort.
@@ -146,25 +186,127 @@ void main() {
     expect(tester.getSize(find.byType(MapView)).height, 800);
   });
 
-  testWidgets('carte Google : affichage, recherche d’adresse par le serveur et choix d’un lieu', (tester) async {
+  testWidgets('carte Google : affichage, recherche mobile et choix d’un lieu', (tester) async {
     // Seul test qui passe par la vraie carte ; sans vue native en test, elle laisse un fond à sa place.
+    final autocomplete = _useAutocomplete();
     hasLiveMap = true;
     addTearDown(() => hasLiveMap = false);
     final server = FakeServer(profile: 'SHIPPER');
     await _open(tester, R.cTrajet, server: server);
     expect(find.byKey(mapKey), findsOneWidget);
 
-    // Lieu de livraison cherché au clavier : la recherche passe par GET geo/search.
+    // Lieu de livraison cherché au clavier : la recherche utilise le fournisseur mobile.
     // Chargement et livraison sont vides : le second champ est la livraison.
     await _tap(tester, 'Choisir sur la carte');
     await tester.enterText(find.byType(TextField).last, 'Arzèkè');
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
     await _wait(tester);
-    expect(server.calls, contains('GET geo/search'));
+    expect(autocomplete.queries, ['Arzèkè']);
+    expect(server.calls, isNot(contains('GET geo/search')));
     await _tap(tester, 'Confirmer ce lieu');
     expect(_store(tester).draft.dropoff?.name, 'Marché Arzèkè');
     expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('adresses : suggestions après 350 ms, choix explicite du lieu', (tester) async {
+    final autocomplete = _useAutocomplete();
+    final server = FakeServer(profile: 'SHIPPER');
+    await _open(tester, R.cTrajet, server: server);
+    await _tap(tester, 'Choisir sur la carte');
+    final search = find.byType(TextField).last;
+    await tester.enterText(search, 'ma');
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(autocomplete.queries, isEmpty);
+    await tester.enterText(search, 'mar');
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.enterText(search, 'marché');
+    await tester.pump(const Duration(milliseconds: 349));
+    expect(autocomplete.queries, isEmpty);
+    await tester.pump(const Duration(milliseconds: 1));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pump();
+    expect(autocomplete.queries, ['marché']);
+    expect(server.calls, isNot(contains('GET geo/search')));
+    expect(find.text('Marché Dantokpa'), findsOneWidget);
+    expect(find.text('Marché Arzèkè'), findsOneWidget);
+    expect(_store(tester).draft.dropoff, isNull);
+    await _tap(tester, 'Marché Arzèkè');
+    await _tap(tester, 'Confirmer ce lieu');
+    expect(_store(tester).draft.dropoff?.name, 'Marché Arzèkè');
+    expect(_store(tester).draft.dropoff?.lat, 9.34);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('adresses : effacer la saisie ignore une réponse encore en cours', (tester) async {
+    final autocomplete = _useAutocomplete()..pendingSearch = Completer<void>();
+    await _open(tester, R.cTrajet);
+    await _tap(tester, 'Choisir sur la carte');
+    final search = find.byType(TextField).last;
+    await tester.enterText(search, 'marché');
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    expect(autocomplete.queries, ['marché']);
+    await tester.enterText(search, '');
+    autocomplete.pendingSearch!.complete();
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pump();
+    expect(find.text('Marché Dantokpa'), findsNothing);
+    expect(find.text('Recherche d’adresses…'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('adresses : absence de résultat et panne du service sont distinctes', (tester) async {
+    final autocomplete = _useAutocomplete();
+    await _open(tester, R.cTrajet);
+    await _tap(tester, 'Choisir sur la carte');
+    final search = find.byType(TextField).last;
+    await tester.enterText(search, 'introuvable');
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pump();
+    expect(find.text('Aucune adresse trouvée. Déplace la carte pour placer l’épingle.'), findsOneWidget);
+    autocomplete.fail = true;
+    await tester.enterText(search, 'port');
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pump();
+    expect(find.text('La recherche d’adresses est indisponible. Réessaie dans un instant.'), findsOneWidget);
+    expect(find.text('Aucune adresse trouvée. Déplace la carte pour placer l’épingle.'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('adresses : une réponse de détail tardive ne remplace pas une nouvelle saisie', (tester) async {
+    final autocomplete = _useAutocomplete()..pendingDetails = Completer<void>();
+    await _open(tester, R.cTrajet);
+    await _tap(tester, 'Choisir sur la carte');
+    final search = find.byType(TextField).last;
+    await tester.enterText(search, 'marché');
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump();
+    await tester.tap(find.text('Marché Arzèkè'));
+    await tester.pump();
+    expect(tester.widget<Cta>(find.byWidgetPredicate((w) => w is Cta && w.text == 'Confirmer ce lieu')).busy, isTrue);
+    await tester.enterText(search, '');
+    autocomplete.pendingDetails!.complete();
+    await tester.pump();
+    expect(_store(tester).draft.dropoff, isNull);
+    expect(find.text('Marché Arzèkè'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('adresses : erreur de détails affichée sans confirmer le lieu', (tester) async {
+    _useAutocomplete().failDetails = true;
+    await _open(tester, R.cTrajet);
+    await _tap(tester, 'Choisir sur la carte');
+    await tester.enterText(find.byType(TextField).last, 'marché');
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump();
+    await tester.tap(find.text('Marché Arzèkè'));
+    await tester.pump();
+    expect(find.text('Impossible de récupérer cette adresse. Réessaie.'), findsOneWidget);
+    expect(_store(tester).draft.dropoff, isNull);
     await tester.pumpWidget(const SizedBox());
   });
 

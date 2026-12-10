@@ -126,6 +126,7 @@ class AppStore extends ChangeNotifier {
 
   List<VehicleCategoryDto> vehicleCategories = const [];
   List<GoodsCategoryDto> goodsCategories = const [];
+  AppConfigDto? orderConfig;
 
   /// Opérateurs Mobile Money acceptés pour payer (clés de [mobileMoney]), d'après `GET /config`.
   List<String> enabledOperators = mobileMoney.keys.toList();

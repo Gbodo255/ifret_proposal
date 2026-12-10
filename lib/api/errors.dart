@@ -31,6 +31,8 @@ class ApiException implements Exception {
         'NO_VEHICLE_FOR_LOAD' => 'Aucun véhicule ne peut porter cette charge.',
         'ROUTE_NOT_FOUND' => 'Aucun itinéraire trouvé entre ces deux adresses.',
         'PRICING_NOT_AVAILABLE' => 'Le prix n’est pas disponible pour le moment.',
+        'DRAFT_CHANGED' => 'La demande a changé. Vérifie les informations et recalcule le prix.',
+        'CONFIG_UNAVAILABLE' => 'Les réglages ne sont pas disponibles. Réessaie dans un instant.',
         'SCHEDULE_TOO_FAR' => 'Cette date est trop lointaine.',
         'QUOTE_EXPIRED' => 'Le prix a expiré. Il a été recalculé.',
         'PROMO_CODE_INVALID' => 'Ce code promo n’est pas valable.',

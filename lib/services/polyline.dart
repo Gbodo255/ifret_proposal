@@ -9,8 +9,9 @@ List<Place> decodePolyline(String? encoded) {
   int? next() {
     var result = 0, shift = 0;
     while (true) {
-      if (index >= encoded.length) return null;
+      if (index >= encoded.length || shift > 30) return null;
       final b = encoded.codeUnitAt(index++) - 63;
+      if (b < 0 || b > 63) return null;
       result |= (b & 0x1f) << shift;
       shift += 5;
       if (b < 0x20) break;
