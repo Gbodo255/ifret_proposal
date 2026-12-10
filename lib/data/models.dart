@@ -116,7 +116,7 @@ class Draft {
   RouteDto? route;
   String category = '';
   String? goodsCategoryId;
-  bool byWeight = true;
+  /// Poids, obligatoire ; volume facultatif (0 : non renseigné). Le véhicule doit porter les deux.
   int kg = 0;
   double m3 = 0;
   int parcels = 1;
@@ -171,9 +171,15 @@ class Draft {
   int get deposit => quote?.depositAmount ?? price ~/ 2;
   int get discount => quote?.discountAmount ?? 0;
 
-  String get load => byWeight ? (kg >= 1000 ? '${_trim(kg / 1000)} t' : '$kg kg') : '${m3.toStringAsFixed(2).replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '').replaceAll('.', ',')} m³';
+  String get load {
+    final weight = kg >= 1000 ? '${_trim(kg / 1000)} t' : '$kg kg';
+    return m3 > 0 ? '$weight · ${formatM3(m3)} m³' : weight;
+  }
   String get cargo => '$category · $load · $parcels colis';
 }
+
+/// Volume lisible : `2,5`, `20` (deux décimales au plus, sans zéros inutiles).
+String formatM3(double v) => v.toStringAsFixed(2).replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '').replaceAll('.', ',');
 
 String _trim(double v) => v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(1).replaceAll('.', ',');
 

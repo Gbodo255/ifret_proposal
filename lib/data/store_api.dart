@@ -338,7 +338,6 @@ extension AppStoreApi on AppStore {
       pickup: LatLng(pickup.lat, pickup.lng),
       dropoff: LatLng(dropoff.lat, dropoff.lng),
       goodsCategoryId: goods.id,
-      byWeight: d.byWeight,
       kg: d.kg,
       m3: d.m3,
       parcels: d.parcels,

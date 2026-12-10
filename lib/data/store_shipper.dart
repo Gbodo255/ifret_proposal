@@ -137,11 +137,13 @@ Place _missionPlace(MissionPlace p) {
 }
 
 String _loadText(MissionGoods g) {
-  if (!g.byWeight) return '${formatNumber((g.volumeM3 ?? 0).round())} m³';
+  final m3 = g.volumeM3 ?? 0;
+  final volume = m3 > 0 ? '${formatM3(m3)} m³' : null;
+  if (!g.byWeight) return volume ?? '0 m³';
   final kg = g.weightKg ?? 0;
-  if (kg < 1000) return '$kg kg';
   final t = kg / 1000;
-  return '${t == t.roundToDouble() ? t.toStringAsFixed(0) : t.toStringAsFixed(1).replaceAll('.', ',')} t';
+  final weight = kg < 1000 ? '$kg kg' : '${t == t.roundToDouble() ? t.toStringAsFixed(0) : t.toStringAsFixed(1).replaceAll('.', ',')} t';
+  return volume == null ? weight : '$weight · $volume';
 }
 
 /// Course complète du serveur → course affichée. [previous] garde la note et la position du camion.

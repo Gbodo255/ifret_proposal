@@ -262,7 +262,7 @@ class _TrajetScreenState extends State<TrajetScreen> {
   }
 }
 
-/// Étape 2 : nature, poids ou volume, nombre de colis.
+/// Étape 2 : nature, poids (obligatoire), volume (facultatif), nombre de colis.
 class MarchandiseScreen extends StatefulWidget {
   const MarchandiseScreen({super.key});
 
@@ -271,7 +271,8 @@ class MarchandiseScreen extends StatefulWidget {
 }
 
 class _MarchandiseScreenState extends State<MarchandiseScreen> {
-  final _amount = TextEditingController();
+  final _kg = TextEditingController();
+  final _m3 = TextEditingController();
   bool _tried = false;
   bool _filled = false;
 
@@ -281,12 +282,14 @@ class _MarchandiseScreenState extends State<MarchandiseScreen> {
     if (_filled) return;
     _filled = true;
     final d = context.store.draft;
-    _amount.text = d.byWeight ? '${d.kg}' : d.m3.toString().replaceAll('.', ',');
+    _kg.text = d.kg > 0 ? '${d.kg}' : '';
+    _m3.text = d.m3 > 0 ? formatM3(d.m3) : '';
   }
 
   @override
   void dispose() {
-    _amount.dispose();
+    _kg.dispose();
+    _m3.dispose();
     super.dispose();
   }
 
@@ -294,30 +297,18 @@ class _MarchandiseScreenState extends State<MarchandiseScreen> {
   Widget build(BuildContext context) => _CatalogGate(builder: _buildForm);
 
   Widget _buildForm(BuildContext context) {
-    final c = context.c;
     final store = context.store;
     final d = store.draft;
-    final value = d.byWeight ? d.kg : d.m3;
-    final step = d.byWeight ? 500 : 5;
-    final presets = d.byWeight ? const [1000, 5000, 8000, 10000, 20000] : const [5, 20, 40, 60, 90];
-    void set(num v) => store.update(() {
-      if (d.byWeight) {
-        d.kg = v.toInt();
-      } else {
-        d.m3 = v.toDouble();
-      }
+    void setKg(num v) => store.update(() {
+      d.kg = v.toInt();
       d.invalidateQuote();
     });
-    // Boutons et raccourcis : le champ reprend la nouvelle valeur.
-    void pick(num v) {
-      _amount.text = '$v';
-      set(v);
-    }
-
-    final invalid = value <= 0 || value > (d.byWeight ? 100000 : 9999);
-    final error = !_tried || !invalid ? null : value <= 0
-        ? (d.byWeight ? 'Indique le poids de ta marchandise.' : 'Indique le volume de ta marchandise.')
-        : 'La quantité dépasse la limite autorisée.';
+    void setM3(num v) => store.update(() {
+      d.m3 = v.toDouble();
+      d.invalidateQuote();
+    });
+    final invalid = d.kg <= 0 || d.kg > 100000;
+    final error = !_tried || !invalid ? null : d.kg <= 0 ? 'Indique le poids de ta marchandise.' : 'Le poids dépasse la limite autorisée.';
     final category = store.goodsCategories.where((g) => g.id == d.goodsCategoryId && g.allowed).firstOrNull;
 
     return Screen(
@@ -357,76 +348,33 @@ class _MarchandiseScreenState extends State<MarchandiseScreen> {
             ],
           ),
         if (_tried && category == null) const _Error('Choisis une catégorie de marchandise autorisée.'),
-        AppCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 14,
-            children: [
-              Row(
-                spacing: 12,
-                children: [
-                  Expanded(child: Text(d.byWeight ? 'Poids estimé' : 'Volume estimé', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600))),
-                  Seg(options: const ['Poids', 'Volume'], value: d.byWeight ? 'Poids' : 'Volume', onChanged: (o) {
-                    store.update(() {
-                      d.byWeight = o == 'Poids';
-                      d.invalidateQuote();
-                    });
-                    _amount.text = d.byWeight ? '${d.kg}' : d.m3.toString().replaceAll('.', ',');
-                  }),
-                ],
-              ),
-              Row(
-                spacing: 12,
-                children: [
-                  IconBtn(LucideIcons.minus, label: 'Diminuer', size: 44, onTap: () => pick(value - step < step ? step : value - step)),
-                  // Le chiffre se tape directement, en plus des boutons et des raccourcis.
-                  Expanded(
-                    child: Container(
-                      height: 60,
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(kRadius),
-                        border: Border.all(color: error != null ? c.danger : c.lineStrong, width: 1.5),
-                      ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        spacing: 6,
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: _amount,
-                              textAlign: TextAlign.center,
-                              keyboardType: TextInputType.numberWithOptions(decimal: !d.byWeight),
-                              inputFormatters: d.byWeight
-                                  ? [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)]
-                                  : [TextInputFormatter.withFunction((oldValue, newValue) =>
-                                      RegExp(r'^\d{0,4}([.,]\d{0,2})?$').hasMatch(newValue.text) ? newValue : oldValue)],
-                              onChanged: (v) => set(d.byWeight ? int.tryParse(v) ?? 0 : double.tryParse(v.replaceAll(',', '.')) ?? 0),
-                              style: Ts.num(30).copyWith(color: c.ink),
-                              decoration: InputDecoration.collapsed(hintText: '0', hintStyle: Ts.num(30).copyWith(color: c.lineStrong)),
-                            ),
-                          ),
-                          Text(d.byWeight ? 'kg' : 'm³', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: c.muted)),
-                        ],
-                      ),
-                    ),
-                  ),
-                  IconBtn(LucideIcons.plus, label: 'Augmenter', tone: IbTone.primary, size: 44, onTap: () => pick(value + step)),
-                ],
-              ),
-              if (error != null) _Error(error),
-              Row(
-                spacing: 6,
-                children: [
-                  for (final p in presets)
-                    Expanded(child: Pill(d.byWeight ? '${p ~/ 1000} t' : '$p m³', height: 32, expand: true, selected: p == value, onTap: () => pick(p))),
-                ],
-              ),
-              const InfoRow(LucideIcons.info, 'Tape le chiffre exact ou choisis un raccourci. Le transporteur vérifie au chargement.', iconSize: 14),
-            ],
-          ),
+        _MeasureCard(
+          title: 'Poids estimé',
+          fieldKey: const ValueKey('cargo-weight'),
+          controller: _kg,
+          unit: 'kg',
+          value: d.kg,
+          step: 500,
+          presets: const [1000, 5000, 8000, 10000, 20000],
+          presetLabel: (p) => '${p ~/ 1000} t',
+          error: error,
+          onChanged: setKg,
         ),
-        QuantityStepper(label: 'Nombre de colis', value: d.parcels, max: 10000, onChanged: (v) => store.update(() {
+        _MeasureCard(
+          title: 'Volume estimé',
+          optional: true,
+          fieldKey: const ValueKey('cargo-volume'),
+          controller: _m3,
+          unit: 'm³',
+          value: d.m3,
+          step: 5,
+          decimal: true,
+          presets: const [5, 20, 40, 60, 90],
+          presetLabel: (p) => '$p m³',
+          onChanged: setM3,
+        ),
+        const InfoRow(LucideIcons.info, 'Tape le chiffre exact ou choisis un raccourci. Le transporteur vérifie au chargement.', iconSize: 14),
+        QuantityStepper(label: 'Nombre de colis', fieldKey: const ValueKey('cargo-parcels'), value: d.parcels, max: 10000, onChanged: (v) => store.update(() {
           d.parcels = v;
           d.invalidateQuote();
         })),
@@ -463,6 +411,115 @@ class _MarchandiseScreenState extends State<MarchandiseScreen> {
   }
 }
 
+/// Bloc de saisie d'une quantité : le chiffre se tape directement, ou boutons − / + et raccourcis.
+/// [optional] : peut rester vide (0), le bouton − peut alors y revenir.
+class _MeasureCard extends StatelessWidget {
+  const _MeasureCard({
+    required this.title,
+    required this.controller,
+    required this.unit,
+    required this.value,
+    required this.step,
+    required this.presets,
+    required this.presetLabel,
+    required this.onChanged,
+    this.optional = false,
+    this.decimal = false,
+    this.error,
+    this.fieldKey,
+  });
+
+  final String title;
+  final TextEditingController controller;
+  final String unit;
+  final num value;
+  final int step;
+  final List<int> presets;
+  final String Function(int) presetLabel;
+  final ValueChanged<num> onChanged;
+  final bool optional;
+  final bool decimal;
+  final String? error;
+  final Key? fieldKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    // Boutons et raccourcis : le champ reprend la nouvelle valeur.
+    void pick(num v) {
+      controller.text = v <= 0 ? '' : (decimal ? formatM3(v.toDouble()) : '$v');
+      onChanged(v);
+    }
+
+    final lowest = optional ? 0 : step;
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 14,
+        children: [
+          Row(
+            spacing: 8,
+            children: [
+              Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+              if (optional) Lab('facultatif'),
+            ],
+          ),
+          Row(
+            spacing: 12,
+            children: [
+              IconBtn(LucideIcons.minus, label: 'Diminuer', size: 44, onTap: () => pick(value - step < lowest ? lowest : value - step)),
+              Expanded(
+                child: Container(
+                  height: 60,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(kRadius),
+                    border: Border.all(color: error != null ? c.danger : c.lineStrong, width: 1.5),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    spacing: 6,
+                    children: [
+                      Expanded(
+                        child: Semantics(
+                          label: title,
+                          child: TextField(
+                            key: fieldKey,
+                            controller: controller,
+                            textAlign: TextAlign.center,
+                            keyboardType: TextInputType.numberWithOptions(decimal: decimal),
+                            inputFormatters: decimal
+                                ? [TextInputFormatter.withFunction((oldValue, newValue) =>
+                                    RegExp(r'^\d{0,4}([.,]\d{0,2})?$').hasMatch(newValue.text) ? newValue : oldValue)]
+                                : [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)],
+                            onChanged: (v) => onChanged(decimal ? double.tryParse(v.replaceAll(',', '.')) ?? 0 : int.tryParse(v) ?? 0),
+                            style: Ts.num(30).copyWith(color: c.ink),
+                            decoration: InputDecoration.collapsed(hintText: optional ? '—' : '0', hintStyle: Ts.num(30).copyWith(color: c.lineStrong)),
+                          ),
+                        ),
+                      ),
+                      Text(unit, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: c.muted)),
+                    ],
+                  ),
+                ),
+              ),
+              IconBtn(LucideIcons.plus, label: 'Augmenter', tone: IbTone.primary, size: 44, onTap: () => pick(value + step)),
+            ],
+          ),
+          if (error != null) _Error(error!),
+          Row(
+            spacing: 6,
+            children: [
+              for (final p in presets)
+                Expanded(child: Pill(presetLabel(p), height: 32, expand: true, selected: p == value, onTap: () => pick(p))),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Étape 3 : type de véhicule.
 class VehiculeScreen extends StatelessWidget {
   const VehiculeScreen({super.key});
@@ -475,7 +532,7 @@ class VehiculeScreen extends StatelessWidget {
     final d = store.draft;
     final selected = store.vehicleCategories.where((v) => v.id == d.vehicleCategoryId).firstOrNull;
     final tooLarge = selected != null &&
-        (d.byWeight ? d.kg > selected.maxPayloadKg : selected.maxVolumeM3 != null && d.m3 > selected.maxVolumeM3!);
+        (d.kg > selected.maxPayloadKg || (selected.maxVolumeM3 != null && d.m3 > selected.maxVolumeM3!));
     return Screen(
       top: const TopBar('Nouvelle demande'),
       steps: const StepHeader(3, 5, 'Véhicule'),
